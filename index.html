@@ -11476,7 +11476,7 @@ function ptRenderTable() {
       <th style="min-width:44px">점수</th>
       <th style="min-width:52px;cursor:pointer;user-select:none" onclick="ptBulkModal('result')" title="클릭: 일괄처리"><span style="text-decoration:underline dotted 2px #c4b5fd">결과</span> ✦</th>
       <th style="text-align:left;padding-left:6px;min-width:80px">비고</th>
-      <th style="min-width:48px">📋멘트</th>
+      <th style="min-width:64px" title="📋 멘트 복사 · 📊 회차 성적표 복사">📋멘트·📊</th>
       <th style="min-width:44px">📬전송여부</th>
     </tr></thead><tbody>`;
 
@@ -11517,8 +11517,9 @@ function ptRenderTable() {
       <td><input class="pt-inp pt-focusable" data-sid="${s.id}" data-field="score" value="${curScore}" placeholder="0.0" inputmode="decimal"></td>
       <td><select class="pt-sel pt-focusable" data-sid="${s.id}" data-field="result">${resSel}</select></td>
       <td><input class="pt-inp pt-focusable" data-sid="${s.id}" data-field="note" value="${(r.note||'').replace(/"/g,'&quot;')}" placeholder="비고" style="text-align:left"></td>
-      <td><button data-sid="${s.id}" onclick="ptCopyMent(this.dataset.sid)"
-        style="padding:5px 4px;border:1px solid #c4b5fd;border-radius:5px;background:#f5f3ff;color:#5b21b6;font-size:11px;font-weight:700;cursor:pointer;width:100%">📋</button></td>
+      <td><div style="display:flex;gap:3px"><button data-sid="${s.id}" onclick="ptCopyMent(this.dataset.sid)" title="멘트 복사"
+        style="padding:5px 4px;border:1px solid #c4b5fd;border-radius:5px;background:#f5f3ff;color:#5b21b6;font-size:11px;font-weight:700;cursor:pointer;flex:1">📋</button><button data-sid="${s.id}" onclick="ptRcCopyRow(this)" title="회차 성적표 이미지 복사 (저장된 정오답 기준)"
+        style="padding:5px 4px;border:1px solid #c4b5fd;border-radius:5px;background:#f5f3ff;color:#5b21b6;font-size:11px;font-weight:700;cursor:pointer;flex:1">📊</button></div></td>
       <td style="text-align:center"><input type="checkbox" data-sid="${s.id}" class="pt-sent-chk"
         ${isSent?' checked':''} onchange="ptToggleSent(this)"
         style="width:18px;height:18px;cursor:pointer;accent-color:#16a34a"></td>
@@ -12456,7 +12457,7 @@ async function ptRcFetch(date){
   var mr = await db.from('potential_question_meta').select('*').eq('session_date', date);
   var meta = {};
   (mr.data || []).forEach(function(m){ (meta[m.grade] = meta[m.grade] || {})[m.q_num] = m; });
-  _ptRc = { date: date, rows: rows, users: users, teachers: teachers, meta: meta, dates5: dates5, hist: hist, list: [], idx: -1 };
+  _ptRc = { date: date, rows: rows, users: users, teachers: teachers, meta: meta, dates5: dates5, hist: hist, list: [], idx: -1, at: Date.now() };
   return _ptRc;
 }
 function _ptRcLevel(r, u){ var l = String((r && r.level) || (u && u.potential_level) || 'A').toUpperCase(); return l === 'B' ? 'B' : 'A'; }
@@ -12518,8 +12519,15 @@ function ptRcBuild(sid){
     return { date: d, score: myScore, avg: avg, n: co.length };
   }).filter(function(t){ return t.score !== null; });
   var hasMeta = qs.some(function(x){ return x.unit || x.area; });
+  /* 하단 문장: 같은 학년·레벨·회차(전체 분원) 점수 평균·최고점·최고점 인원 */
+  var scored = _ptRcCohort(r0, u0, _ptRc.date).filter(function(r){ return r.score !== null && r.score !== undefined && r.score !== ''; }).map(function(r){ return +r.score; });
+  var stat = scored.length ? { n: scored.length, avg: scored.reduce(function(a, v){ return a + v; }, 0) / scored.length, max: Math.max.apply(null, scored) } : null;
+  if (stat) stat.maxN = scored.filter(function(v){ return Math.abs(v - stat.max) < 1e-9; }).length;
+  var srow = ((_wsRowsByDate.potential || {})[_ptRc.date] || []).find(function(x){ return !x.branch_id && !x.grade; });
+  var roundLabel = srow ? wsRoundLabel('potential', srow) : '';
+  if (!roundLabel || roundLabel === '휴강') roundLabel = (+_ptRc.date.slice(5, 7)) + '월 ' + (+_ptRc.date.slice(8, 10)) + '일';
   return { sid: sid, u: u0, r: r0, level: _ptRcLevel(r0, u0), grade: _ptRcGrade(u0), qs: qs, n: n, units: units, areas: areas, total: total, trend: trend, hasMeta: hasMeta,
-           teacher: _ptRc.teachers[u0.teacher_id] || '' };
+           teacher: _ptRc.teachers[u0.teacher_id] || '', stat: stat, roundLabel: roundLabel };
 }
 
 /* ── 렌더 ─────────────────────────────────────────────── */
@@ -12573,61 +12581,117 @@ function _ptRcResultTable(items, title){
     + items.map(function(it){ return '<tr>' + td(_esc(it.name), 'text-align:left;padding-left:8px') + td(_ptRcNum(it.sc)) + td(_ptRcNum(it.got), 'font-weight:700;color:#5b21b6') + td(_ptRcNum(it.avg)) + td(_ptRcPct(it.pMy), 'font-weight:700') + td(_ptRcPct(it.pAvg)) + '</tr>'; }).join('')
     + '</table>';
 }
-function _ptRcSection(t){ return '<div style="background:#e0e7ff;color:#1e3a8a;font-weight:800;font-size:13px;padding:5px 12px;border-left:4px solid #4338ca;margin:0 0 8px">&lt;' + t + '&gt;</div>'; }
+function _ptRcSection(t, ico){
+  return '<div style="display:flex;align-items:center;gap:8px;margin:0 0 9px;padding-bottom:6px;border-bottom:2px solid #ede9fe">'
+    + '<span style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;font-size:12px">' + (ico || '▣') + '</span>'
+    + '<span style="font-weight:800;font-size:13px;color:#1e1b4b;letter-spacing:.3px">' + t + '</span></div>';
+}
+function _ptRcFix2(v){ return (Math.round(v * 100) / 100).toFixed(2); }
 function ptRcRenderHtml(R){
   var u = R.u, md = R.r.session_date, mdS = md.slice(0, 4) + '.' + md.slice(5, 7) + '.' + md.slice(8, 10);
   var gradeS = R.grade ? R.grade + '학년' : '';
-  var legend = '<div style="display:flex;gap:12px;font-size:10px;color:#475569;justify-content:flex-end;margin-bottom:4px"><span><i style="display:inline-block;width:10px;height:10px;background:#7c3aed;margin-right:4px"></i>개인</span><span><i style="display:inline-block;width:10px;height:10px;background:#38bdf8;margin-right:4px"></i>평균(' + R.n + '명)</span></div>';
-  var th = function(t){ return '<th style="padding:5px 4px;border:1px solid #cbd5e1;background:#e0e7ff;font-size:11px;color:#1e293b">' + t + '</th>'; };
+  var legend = '<div style="display:flex;gap:12px;font-size:10px;color:#475569;justify-content:flex-end;margin:-4px 0 6px"><span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#7c3aed;margin-right:4px"></i>개인</span><span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#38bdf8;margin-right:4px"></i>평균(' + R.n + '명)</span></div>';
+  var th = function(t){ return '<th style="padding:6px 4px;border:1px solid #c7d2fe;background:linear-gradient(#eef2ff,#e0e7ff);font-size:11px;color:#1e1b4b">' + t + '</th>'; };
   var td = function(t, c){ return '<td style="padding:4px 4px;border:1px solid #e2e8f0;font-size:11.5px;text-align:center' + (c ? ';' + c : '') + '">' + t + '</td>'; };
-  var qRows = R.qs.map(function(x){
-    var ox = x.ok ? '<span style="color:#2563eb;font-weight:800">O</span>' : x.partial ? '<span style="color:#d97706;font-weight:800">△</span>' : '<span style="color:#dc2626;font-weight:800">X</span>';
-    return '<tr>' + td(x.q) + td(ox) + td(_ptRcNum(x.sc)) + td(_esc(x.unit || '-'), 'text-align:left;padding-left:6px') + td(_esc(x.area || '-')) + td(_ptRcPct(x.rate)) + '</tr>';
+  var pill = function(t, bg, fg){ return '<span style="display:inline-block;min-width:18px;padding:1px 6px;border-radius:999px;background:' + bg + ';color:' + fg + ';font-weight:800;font-size:11px">' + t + '</span>'; };
+  var qRows = R.qs.map(function(x, i){
+    var ox = x.ok ? pill('O', '#dbeafe', '#1d4ed8') : x.partial ? pill('△', '#fef3c7', '#b45309') : pill('X', '#fee2e2', '#b91c1c');
+    return '<tr style="background:' + (i % 2 ? '#faf5ff' : '#fff') + '">' + td(x.q) + td(ox) + td(_ptRcNum(x.sc)) + td(_esc(x.unit || '-'), 'text-align:left;padding-left:6px') + td(_esc(x.area || '-')) + td(_ptRcPct(x.rate)) + '</tr>';
   }).join('');
-  var trendRows = R.trend.slice().reverse().map(function(t){ return '<tr>' + td(t.date.slice(5).replace('-', '/')) + td(_ptRcNum(t.score), 'font-weight:700;color:#5b21b6') + td(_ptRcNum(t.avg)) + '</tr>'; }).join('');
+  var trendRows = R.trend.slice().reverse().map(function(t, i){ return '<tr style="background:' + (i % 2 ? '#faf5ff' : '#fff') + '">' + td(t.date.slice(5).replace('-', '/')) + td(_ptRcNum(t.score), 'font-weight:700;color:#5b21b6') + td(_ptRcNum(t.avg)) + '</tr>'; }).join('');
   var warn = R.hasMeta ? '' : '<div style="background:#fef3c7;color:#92400e;font-size:11px;padding:6px 10px;border-radius:6px;margin-bottom:8px">⚠ 이 회차(' + _esc(gradeS || '공통') + ') 문항 메타가 없어 단원·내용영역 분석이 비어 있습니다 — [포텐셜 세팅 → 문항 메타]에서 입력</div>';
-  var box = 'border:1.5px solid #c7d2fe;border-radius:8px;padding:12px;background:#fff';
-  return '<div style="font-family:\'맑은 고딕\',\'Malgun Gothic\',sans-serif;color:#1e293b;width:1400px;box-sizing:border-box;padding:22px;background:#fff">'
+  var box = 'border:1px solid #e0e7ff;border-radius:12px;padding:13px 14px;background:#fff;box-shadow:0 2px 8px rgba(76,29,149,.06)';
+  var resultTable = function(items, title){
+    return '<table style="width:100%;border-collapse:collapse"><tr>' + th(title) + th('배점') + th('득점') + th('평균') + th('개인백분위') + th('평균백분위') + '</tr>'
+      + items.map(function(it, i){ return '<tr style="background:' + (i % 2 ? '#faf5ff' : '#fff') + '">' + td(_esc(it.name), 'text-align:left;padding-left:8px') + td(_ptRcNum(it.sc)) + td(_ptRcNum(it.got), 'font-weight:700;color:#5b21b6') + td(_ptRcNum(it.avg)) + td(_ptRcPct(it.pMy), 'font-weight:700') + td(_ptRcPct(it.pAvg)) + '</tr>'; }).join('')
+      + '</table>';
+  };
+  var st = R.stat;
+  var footerMsg = st
+    ? _esc(R.roundLabel) + ' 포텐셜 평균은 100점 만점에 <b>' + _ptRcFix2(st.avg) + '점</b>, 최고 점수는 <b>' + _ptRcFix2(st.max) + '점 ' + st.maxN + '명</b>입니다. 포텐셜은 어려운 문제를 풂으로써 수학적 사고력을 향상시킵니다.'
+    : _esc(R.roundLabel) + ' 포텐셜 점수가 아직 입력되지 않았습니다. 포텐셜은 어려운 문제를 풂으로써 수학적 사고력을 향상시킵니다.';
+  return '<div style="font-family:\'맑은 고딕\',\'Malgun Gothic\',sans-serif;color:#1e293b;width:1400px;box-sizing:border-box;background:#fff;position:relative;overflow:hidden">'
+    /* 상단 띠 */
+    + '<div style="height:10px;background:linear-gradient(90deg,#4c1d95,#7c3aed 45%,#2563eb)"></div>'
+    + '<div style="position:absolute;right:-90px;top:-90px;width:300px;height:300px;border-radius:50%;background:radial-gradient(circle,#ede9fe 0%,rgba(237,233,254,0) 70%);pointer-events:none"></div>'
+    + '<div style="padding:18px 22px 20px">'
     + '<div style="display:flex;gap:18px">'
     /* ── 왼쪽 ── */
     + '<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:14px">'
-    +   '<div style="' + box + ';display:flex;gap:18px;align-items:stretch">'
-    +     '<div style="flex:0 0 300px;display:flex;flex-direction:column;justify-content:center;align-items:center;border-right:1px dashed #c7d2fe;padding-right:14px">'
+    +   '<div style="' + box + ';display:flex;gap:18px;align-items:stretch;background:linear-gradient(135deg,#fff 0%,#faf5ff 100%)">'
+    +     '<div style="flex:0 0 300px;display:flex;flex-direction:column;justify-content:center;align-items:center;border-right:1px dashed #c4b5fd;padding-right:14px">'
     +       '<div style="font-size:11px;color:#dc2626;font-weight:700">가르치는 열정의 온도가 다르다!</div>'
     +       '<div style="font-size:30px;font-weight:900;color:#dc2626;letter-spacing:1px;margin:2px 0">\'포텐셜\'</div>'
     +       '<div style="font-size:26px;font-weight:900;color:#1e3a8a;letter-spacing:2px">BEST<span style="color:#f59e0b">!</span>AN</div>'
     +       '<div style="font-size:9px;color:#64748b;letter-spacing:3px">MATH ACADEMY</div>'
     +       '<div style="font-size:15px;font-weight:900;color:#f59e0b;margin-top:8px;text-align:center;line-height:1.25">베스티안은 언제나<br>결과로 증명합니다.</div>'
     +     '</div>'
-    +     '<div style="flex:1;font-size:14px;line-height:1.9">'
-    +       '<div><b style="display:inline-block;width:88px;letter-spacing:6px">학교</b>: ' + _esc(u.school || '') + ' ' + _esc(gradeS) + '</div>'
-    +       '<div><b style="display:inline-block;width:88px;letter-spacing:6px">담당</b>: ' + _esc(R.teacher ? R.teacher + ' T' : '-') + '</div>'
-    +       '<div><b style="display:inline-block;width:88px;letter-spacing:6px">이름</b>: <span style="font-weight:800">' + _esc(u.name) + '</span></div>'
-    +       '<div><b style="display:inline-block;width:88px;letter-spacing:6px">점수</b>: <span style="font-size:20px;font-weight:900;color:#5b21b6">' + _ptRcNum(R.total) + '</span> <span style="font-size:11px;color:#64748b">(Level ' + R.level + ' · ' + mdS + ')</span></div>'
-    +       '<div><b style="display:inline-block;width:88px;letter-spacing:2px">예상 등급</b>: </div>'
+    +     '<div style="flex:1;font-size:14px;line-height:1.9;display:flex;gap:14px;align-items:center">'
+    +       '<div style="flex:1">'
+    +         '<div><b style="display:inline-block;width:88px;letter-spacing:6px;color:#4c1d95">학교</b>: ' + _esc(u.school || '') + ' ' + _esc(gradeS) + '</div>'
+    +         '<div><b style="display:inline-block;width:88px;letter-spacing:6px;color:#4c1d95">담당</b>: ' + _esc(R.teacher ? R.teacher + ' T' : '-') + '</div>'
+    +         '<div><b style="display:inline-block;width:88px;letter-spacing:6px;color:#4c1d95">이름</b>: <span style="font-weight:800">' + _esc(u.name) + '</span></div>'
+    +         '<div><b style="display:inline-block;width:88px;letter-spacing:6px;color:#4c1d95">회차</b>: ' + _esc(R.roundLabel) + ' <span style="font-size:11px;color:#64748b">(' + mdS + ' · Level ' + R.level + ')</span></div>'
+    +         '<div><b style="display:inline-block;width:88px;letter-spacing:2px;color:#4c1d95">예상 등급</b>: </div>'
+    +       '</div>'
+    +       '<div style="flex:0 0 96px;height:96px;border-radius:50%;background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;box-shadow:0 6px 16px rgba(76,29,149,.3)">'
+    +         '<div style="font-size:10px;opacity:.85;letter-spacing:1px;line-height:1">점수</div><div style="font-size:28px;font-weight:900;line-height:1.2">' + _ptRcNum(R.total) + '</div><div style="font-size:9px;opacity:.8;line-height:1">/ 100</div>'
+    +       '</div>'
     +     '</div>'
     +   '</div>'
-    +   '<div style="' + box + '">' + _ptRcSection('평가 내용 및 문항 결과') + warn
+    +   '<div style="' + box + '">' + _ptRcSection('평가 내용 및 문항 결과', '✎') + warn
     +     '<table style="width:100%;border-collapse:collapse"><tr>' + th('문항') + th('정답') + th('배점') + th('단원') + th('내용영역') + th('정답률') + '</tr>' + qRows + '</table>'
     +   '</div>'
-    +   '<div style="' + box + '">' + _ptRcSection('내용영역 분석') + legend
+    +   '<div style="' + box + '">' + _ptRcSection('내용영역 분석', '◔') + legend
     +     '<div style="display:flex;gap:14px;align-items:center"><div style="flex:1;min-width:0">' + _ptRcBars(R.areas) + '</div><div style="flex:0 0 230px">' + _ptRcRadar(R.areas, 230) + '</div></div>'
     +   '</div>'
     + '</div>'
     /* ── 오른쪽 ── (누적 점수는 좌우 높이를 맞추려 오른쪽 맨 아래에) */
     + '<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:14px">'
-    +   '<div style="' + box + '">' + _ptRcSection('단원 분석') + legend
+    +   '<div style="' + box + '">' + _ptRcSection('단원 분석', '◔') + legend
     +     '<div style="display:flex;gap:14px;align-items:center"><div style="flex:1;min-width:0">' + _ptRcBars(R.units) + '</div><div style="flex:0 0 230px">' + _ptRcRadar(R.units, 230) + '</div></div>'
     +   '</div>'
-    +   '<div style="' + box + '">' + _ptRcSection('단원 결과') + _ptRcResultTable(R.units, '영역') + '</div>'
-    +   '<div style="' + box + '">' + _ptRcSection('내용영역 분석') + _ptRcResultTable(R.areas, '영역') + '</div>'
-    +   '<div style="' + box + '">' + _ptRcSection('누적 점수 (최근 ' + R.trend.length + '회)')
+    +   '<div style="' + box + '">' + _ptRcSection('단원 결과', '▤') + resultTable(R.units, '영역') + '</div>'
+    +   '<div style="' + box + '">' + _ptRcSection('내용영역 분석', '▤') + resultTable(R.areas, '영역') + '</div>'
+    +   '<div style="' + box + '">' + _ptRcSection('누적 점수 (최근 ' + R.trend.length + '회)', '↗')
     +     '<div style="display:flex;gap:14px;align-items:flex-start"><div style="flex:0 0 220px"><table style="width:100%;border-collapse:collapse"><tr>' + th('날짜') + th('점수') + th('평균') + '</tr>' + (trendRows || '<tr>' + td('-') + td('-') + td('-') + '</tr>') + '</table></div>'
     +     '<div style="flex:1">' + (R.trend.length ? _ptRcTrend(R.trend, 400, 170) : '') + '</div></div>'
     +   '</div>'
     +   '<div style="font-size:10px;color:#94a3b8;text-align:right">평균·정답률 = 같은 회차 · ' + _esc(gradeS || '전 학년') + ' · Level ' + R.level + ' 응시자 ' + R.n + '명(전체 분원) 기준</div>'
     + '</div>'
+    + '</div>'
+    /* 하단 문장 띠 */
+    + '<div style="margin-top:16px;border-radius:12px;padding:14px 20px;background:linear-gradient(90deg,#4c1d95,#6d28d9 55%,#2563eb);color:#fff;display:flex;align-items:center;gap:14px;box-shadow:0 6px 16px rgba(76,29,149,.25)">'
+    +   '<div style="flex:0 0 auto;font-size:26px">💡</div>'
+    +   '<div style="font-size:14px;line-height:1.6;font-weight:600">' + footerMsg + '</div>'
+    + '</div>'
     + '</div></div>';
+}
+
+/* 출석부 행 📊 — 이 학생의 회차 성적표를 바로 클립보드로 (저장된 정오답 기준, 화면의 미저장 입력은 반영 안 됨) */
+async function ptRcCopyRow(btn){
+  var sid = btn && btn.dataset.sid, date = document.getElementById('pt-date')?.value || '';
+  if (!sid || !date) return;
+  if (typeof html2canvas === 'undefined') { alert('이미지 라이브러리(html2canvas)가 로드되지 않았습니다.'); return; }
+  var old = btn.innerHTML; btn.disabled = true; btn.innerHTML = '⏳';
+  try {
+    var fresh = _ptRc.date === date && _ptRc.at && (Date.now() - _ptRc.at) < 120000;   /* 2분 캐시 — 방금 저장한 정오답을 보려면 2분 뒤 또는 성적표 창에서 */
+    if (!fresh || !_ptRc.rows.some(function(r){ return r.student_id === sid; })) { await ptRcFetch(date); _ptRc.at = Date.now(); }
+    var r0 = _ptRc.rows.find(function(r){ return r.student_id === sid; });
+    if (!r0 || !_ptRcHasAns(r0)) { btn.innerHTML = old; btn.disabled = false; alert('저장된 정오답이 없습니다. [정오답] 입력 후 [전체 저장]을 먼저 하세요.'); return; }
+    var R = ptRcBuild(sid); if (!R) throw new Error('자료 없음');
+    var renderDiv = document.getElementById('pt-report-render');
+    if (!renderDiv) { renderDiv = document.createElement('div'); renderDiv.id = 'pt-report-render'; renderDiv.style.cssText = 'position:absolute;left:-9999px;top:0;background:#fff'; document.body.appendChild(renderDiv); }
+    renderDiv.innerHTML = ptRcRenderHtml(R);
+    try {
+      var canvas = await html2canvas(renderDiv, { backgroundColor: '#fff', scale: 2, useCORS: true, logging: false, width: 1400, height: renderDiv.scrollHeight });
+      var res = await shareOrCopyCanvas(canvas, R.u.name + '_' + date + '_포텐셜성적표.png');
+      if (res && res.method === 'download') alert('클립보드 복사가 안 되는 환경이라 이미지를 파일로 저장했습니다.');
+      btn.innerHTML = '✅'; btn.style.background = '#16a34a'; btn.style.color = '#fff'; btn.style.borderColor = '#86efac';
+      setTimeout(function(){ btn.innerHTML = old; btn.style.background = '#f5f3ff'; btn.style.color = '#5b21b6'; btn.style.borderColor = '#c4b5fd'; }, 2000);
+    } finally { renderDiv.innerHTML = ''; }
+  } catch(e) { console.error('[ptRcCopyRow]', e); btn.innerHTML = old; alert('성적표 이미지 생성 실패: ' + (e.message || e)); }
+  finally { btn.disabled = false; }
 }
 
 /* ── 화면: 회차·학생 고르기 → 미리보기 → 이미지 ── */
@@ -12715,8 +12779,13 @@ function ptRcShow(i){
   v.addEventListener('click', function(e){ if (e.target === v) v.remove(); });
   document.body.appendChild(v);
   var sheet = document.getElementById('pt-rc-sheet');
+  sheet.style.width = '1400px';   /* 틀이 좁아도 1400px 로 그린 뒤 축소 (안 그러면 틀 폭으로 줄어 오른쪽이 잘린다) */
   var scale = Math.min(1, (window.innerWidth - 40) / 1400);
-  if (scale < 1) { sheet.style.transform = 'scale(' + scale + ')'; sheet.style.marginBottom = (-(1 - scale) * sheet.offsetHeight) + 'px'; }
+  if (scale < 1) {   /* 축소해도 아래 띠까지 보이게: 바깥 틀 높이를 축소 높이로 고정 */
+    var h = sheet.offsetHeight; sheet.style.transform = 'scale(' + scale + ')'; sheet.style.transformOrigin = 'top left';
+    var fr = document.createElement('div'); fr.style.cssText = 'width:' + Math.round(1400 * scale) + 'px;height:' + Math.round(h * scale) + 'px;flex-shrink:0';
+    sheet.parentNode.insertBefore(fr, sheet); fr.appendChild(sheet);
+  }
   v.dataset.sid = sid;
 }
 async function ptRcImage(){
