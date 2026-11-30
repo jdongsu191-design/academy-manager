@@ -12417,6 +12417,325 @@ async function ptMetaSave(){
   if (st) st.textContent = '저장 완료 · ' + _ptMetaGradeLabel(g) + ' ' + rows.length + '문항';
 }
 
+/* ══ [포텐셜 회차 성적표] ═══════════════════════════════════════════
+   다른 프로그램 성적표 구성을 옮김: 머리글 · 문항표 · 내용영역 분석(막대+레이더) · 누적 점수(표+추이) | 단원 분석(막대+레이더) · 단원 결과 · 내용영역 결과.
+   원천: weekend_potential.wrong_answers[8](O/X·부분점수) + potential_question_meta(단원·영역·배점, 학년별→공통 폴백) + 배점 설정 폴백.
+   집계 범위(사용자 결정 11/30): 같은 회차 · 같은 학년 · 같은 레벨 응시자 **전체 분원**. 누적 점수는 **최근 5회차**(이 회차 포함).
+   레벨별 문항: B = 1~8, A = 5~12 (ptGetQuestions 와 같다) — 원본 성적표가 12문항 풀을 통째로 합산해 배점 합이 115 가 되던 오류를 여기서 막는다.
+   차트는 라이브러리 없이 div 막대 + 인라인 SVG (html2canvas·프린트 안전). 저장본 없음 — 열 때마다 계산. */
+var _ptRc = { date: '', rows: [], users: {}, teachers: {}, meta: {}, dates5: [], hist: [], list: [], idx: -1 };
+
+function _ptRcSessionDates(){
+  var c = (_wsCacheBranch.potential || {}).common || {};
+  return Object.keys(c).filter(function(d){ return !c[d].is_closed; }).sort();
+}
+async function _ptRcUsersByIds(ids){
+  var out = {}, CH = 150;
+  for (var i = 0; i < ids.length; i += CH) {
+    var r = await db.from('users').select('id,name,school,grade,school_level,teacher_id,branch_id,is_test,potential_level').in('id', ids.slice(i, i + CH));
+    if (r.error) throw r.error;
+    (r.data || []).forEach(function(u){ out[u.id] = u; });
+  }
+  return out;
+}
+/* 회차 하나를 통째로 받는다: 그 회차 응시 행 · 학생 · 담당 · 메타 · 최근 5회차 점수 */
+async function ptRcFetch(date){
+  if (!Object.keys(_wsRowsByDate.potential || {}).length) { try { await wsLoadSessions('potential'); } catch(e){} }
+  var all = _ptRcSessionDates();
+  if (all.indexOf(date) === -1) { all.push(date); all.sort(); }
+  var k = all.indexOf(date);
+  var dates5 = all.slice(Math.max(0, k - 4), k + 1);
+  var hist = await fetchAllRows(db.from('weekend_potential')
+    .select('student_id,session_date,level,score,attendance,wrong_answers').in('session_date', dates5).order('session_date').order('student_id'));
+  var rows = hist.filter(function(r){ return r.session_date === date; });
+  var ids = Array.from(new Set(hist.map(function(r){ return r.student_id; })));
+  var users = await _ptRcUsersByIds(ids);
+  var tids = Array.from(new Set(Object.keys(users).map(function(id){ return users[id].teacher_id; }).filter(Boolean)));
+  var teachers = {};
+  if (tids.length) { var tr = await db.from('users').select('id,name').in('id', tids); (tr.data || []).forEach(function(t){ teachers[t.id] = t.name; }); }
+  var mr = await db.from('potential_question_meta').select('*').eq('session_date', date);
+  var meta = {};
+  (mr.data || []).forEach(function(m){ (meta[m.grade] = meta[m.grade] || {})[m.q_num] = m; });
+  _ptRc = { date: date, rows: rows, users: users, teachers: teachers, meta: meta, dates5: dates5, hist: hist, list: [], idx: -1 };
+  return _ptRc;
+}
+function _ptRcLevel(r, u){ var l = String((r && r.level) || (u && u.potential_level) || 'A').toUpperCase(); return l === 'B' ? 'B' : 'A'; }
+function _ptRcGrade(u){ return _gradeKey(u && u.grade) || ''; }
+function _ptRcHasAns(r){ return Array.isArray(r.wrong_answers) && r.wrong_answers.some(function(a){ return a !== null && a !== undefined; }); }
+function _ptRcTook(r, u){ return !!u && !u.is_test && r.attendance !== 'absent' && _ptRcHasAns(r); }
+/* 학생 한 명의 문항 배열: [{q, unit, area, sc, got, ok}] — 메타(학년→공통) 배점 우선, 없으면 배점 설정 */
+function _ptRcQuestions(r, u){
+  var level = _ptRcLevel(r, u), g = _ptRcGrade(u);
+  var m = _ptRc.meta[g] || _ptRc.meta['all'] || {};
+  var base = ptGetQuestions(level, _ptRc.date);           // [{num, score}] 8개
+  var ans = Array.isArray(r.wrong_answers) ? r.wrong_answers : [];
+  return base.map(function(bq, i){
+    var mm = m[bq.num] || {};
+    var ms = level === 'B' ? mm.score_b : mm.score_a;
+    var sc = (ms !== null && ms !== undefined && isFinite(+ms)) ? +ms : (+bq.score || 0);
+    var got = ptAnsScore(ans[i], sc);
+    return { q: bq.num, unit: mm.unit || '', area: mm.area || '', sc: sc, got: got, ok: got >= sc - 1e-9 && sc > 0, partial: got > 0 && got < sc - 1e-9 };
+  });
+}
+function _ptRcCohort(r0, u0, date){
+  var g = _ptRcGrade(u0), lv = _ptRcLevel(r0, u0);
+  return _ptRc.hist.filter(function(r){
+    var u = _ptRc.users[r.student_id];
+    return r.session_date === date && _ptRcTook(r, u) && _ptRcGrade(u) === g && _ptRcLevel(r, u) === lv;
+  });
+}
+function _ptRcGroup(qs, key){
+  var order = [], map = {};
+  qs.forEach(function(x){ var k = x[key] || '(미지정)'; if (!map[k]) { map[k] = { name: k, qs: [] }; order.push(k); } map[k].qs.push(x); });
+  if (key === 'area') order.sort(function(a, b){ var ia = PT_META_AREAS.indexOf(a), ib = PT_META_AREAS.indexOf(b); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
+  return order.map(function(k){ return map[k]; });
+}
+/* 학생 한 명의 성적표 자료 */
+function ptRcBuild(sid){
+  var r0 = _ptRc.rows.find(function(r){ return r.student_id === sid; }); var u0 = _ptRc.users[sid];
+  if (!r0 || !u0) return null;
+  var qs = _ptRcQuestions(r0, u0);
+  var cohort = _ptRcCohort(r0, u0, _ptRc.date);
+  var cq = cohort.map(function(r){ return _ptRcQuestions(r, _ptRc.users[r.student_id]); });   // 응시자별 문항 배열(같은 번호 순서)
+  var n = cq.length;
+  qs.forEach(function(x, i){ x.rate = n ? cq.filter(function(a){ return a[i].ok; }).length / n : null; });
+  function agg(groups){
+    return groups.map(function(gp){
+      var idx = gp.qs.map(function(x){ return qs.indexOf(x); });
+      var sc = gp.qs.reduce(function(a, x){ return a + x.sc; }, 0), got = gp.qs.reduce(function(a, x){ return a + x.got; }, 0);
+      var avg = n ? cq.reduce(function(a, arr){ return a + idx.reduce(function(b, i){ return b + arr[i].got; }, 0); }, 0) / n : null;
+      return { name: gp.name, sc: sc, got: got, avg: avg, pMy: sc ? got / sc : 0, pAvg: (sc && avg !== null) ? avg / sc : null };
+    });
+  }
+  var units = agg(_ptRcGroup(qs, 'unit')), areas = agg(_ptRcGroup(qs, 'area'));
+  var total = (r0.score !== null && r0.score !== undefined && r0.score !== '') ? +r0.score : qs.reduce(function(a, x){ return a + x.got; }, 0);
+  /* 누적 최근 5회차: 학생 점수 + 그 회차 같은 학년·레벨 평균 */
+  var trend = _ptRc.dates5.map(function(d){
+    var mine = _ptRc.hist.find(function(r){ return r.student_id === sid && r.session_date === d; });
+    var myScore = (mine && mine.score !== null && mine.score !== undefined && mine.score !== '') ? +mine.score : null;
+    var co = mine ? _ptRcCohort(mine, u0, d).filter(function(r){ return r.score !== null && r.score !== undefined && r.score !== ''; }) : [];
+    var avg = co.length ? co.reduce(function(a, r){ return a + (+r.score); }, 0) / co.length : null;
+    return { date: d, score: myScore, avg: avg, n: co.length };
+  }).filter(function(t){ return t.score !== null; });
+  var hasMeta = qs.some(function(x){ return x.unit || x.area; });
+  return { sid: sid, u: u0, r: r0, level: _ptRcLevel(r0, u0), grade: _ptRcGrade(u0), qs: qs, n: n, units: units, areas: areas, total: total, trend: trend, hasMeta: hasMeta,
+           teacher: _ptRc.teachers[u0.teacher_id] || '' };
+}
+
+/* ── 렌더 ─────────────────────────────────────────────── */
+function _ptRcPct(v){ return v === null || v === undefined ? '-' : (Math.round(v * 1000) / 10) + '%'; }
+function _ptRcNum(v){ return v === null || v === undefined ? '-' : (Math.round(v * 100) / 100 + ''); }
+function _ptRcBars(items){   /* 개인 vs 평균 가로 막대 (%) */
+  return '<div style="display:flex;flex-direction:column;gap:7px">' + items.map(function(it){
+    var a = Math.round((it.pMy || 0) * 100), b = it.pAvg === null ? null : Math.round(it.pAvg * 100);
+    return '<div style="display:flex;align-items:center;gap:8px;font-size:11px">'
+      + '<div style="width:92px;text-align:right;color:#334155;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + _esc(it.name) + '">' + _esc(it.name) + '</div>'
+      + '<div style="flex:1;display:flex;flex-direction:column;gap:2px">'
+      +   '<div style="height:9px;background:#f1f5f9;border-radius:3px;overflow:hidden"><div style="width:' + a + '%;height:100%;background:#7c3aed"></div></div>'
+      +   '<div style="height:9px;background:#f1f5f9;border-radius:3px;overflow:hidden"><div style="width:' + (b === null ? 0 : b) + '%;height:100%;background:#38bdf8"></div></div>'
+      + '</div>'
+      + '<div style="width:70px;font-size:10px;color:#64748b;white-space:nowrap">' + a + '% / ' + (b === null ? '-' : b + '%') + '</div>'
+      + '</div>';
+  }).join('') + '</div>';
+}
+function _ptRcRadar(items, size){   /* 개인·평균 레이더 (축 3개 이상일 때) */
+  size = size || 230;
+  var n = items.length; if (n < 3) return '<div style="font-size:10px;color:#94a3b8;text-align:center;padding:30px 10px">영역 3개 이상이면<br>레이더 표시</div>';
+  var cx = size / 2, cy = size / 2, R = size / 2 - 34;
+  function pt(i, v){ var ang = -Math.PI / 2 + (2 * Math.PI * i) / n; return [cx + R * v * Math.cos(ang), cy + R * v * Math.sin(ang)]; }
+  var grid = [0.25, 0.5, 0.75, 1].map(function(g){ return '<polygon points="' + items.map(function(_, i){ return pt(i, g).join(','); }).join(' ') + '" fill="none" stroke="#e2e8f0" stroke-width="1"/>'; }).join('');
+  var axes = items.map(function(it, i){ var p = pt(i, 1), lp = pt(i, 1.22); var anc = Math.abs(lp[0] - cx) < 6 ? 'middle' : (lp[0] < cx ? 'end' : 'start');
+    return '<line x1="' + cx + '" y1="' + cy + '" x2="' + p[0] + '" y2="' + p[1] + '" stroke="#cbd5e1" stroke-width="1"/>'
+         + '<text x="' + lp[0] + '" y="' + (lp[1] + 4) + '" font-size="10" fill="#334155" text-anchor="' + anc + '">' + _esc(String(it.name).slice(0, 10)) + '</text>'; }).join('');
+  var my = '<polygon points="' + items.map(function(it, i){ return pt(i, Math.max(0, Math.min(1, it.pMy || 0))).join(','); }).join(' ') + '" fill="rgba(124,58,237,0.35)" stroke="#7c3aed" stroke-width="2"/>';
+  var av = '<polygon points="' + items.map(function(it, i){ return pt(i, Math.max(0, Math.min(1, it.pAvg || 0))).join(','); }).join(' ') + '" fill="rgba(56,189,248,0.3)" stroke="#0ea5e9" stroke-width="2"/>';
+  return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '" xmlns="http://www.w3.org/2000/svg">' + grid + axes + av + my + '</svg>';
+}
+function _ptRcTrend(trend, w, h){   /* 회차별 점수 vs 평균 막대 */
+  w = w || 420; h = h || 170;
+  var L = 34, Bm = 26, T = 10, iw = w - L - 10, ih = h - T - Bm;
+  var max = 100;
+  var g = [0, 20, 40, 60, 80, 100].map(function(v){ var y = T + ih - ih * v / max; return '<line x1="' + L + '" y1="' + y + '" x2="' + (L + iw) + '" y2="' + y + '" stroke="#e2e8f0"/><text x="' + (L - 6) + '" y="' + (y + 3) + '" font-size="9" fill="#64748b" text-anchor="end">' + v + '</text>'; }).join('');
+  var n = trend.length || 1, slot = iw / n, bw = Math.min(26, slot / 3);
+  var bars = trend.map(function(t, i){
+    var x0 = L + slot * i + slot / 2;
+    var hs = ih * Math.min(max, t.score) / max, ha = t.avg === null ? 0 : ih * Math.min(max, t.avg) / max;
+    return '<rect x="' + (x0 - bw - 2) + '" y="' + (T + ih - hs) + '" width="' + bw + '" height="' + hs + '" fill="#7c3aed"/>'
+         + '<rect x="' + (x0 + 2) + '" y="' + (T + ih - ha) + '" width="' + bw + '" height="' + ha + '" fill="#38bdf8"/>'
+         + '<text x="' + x0 + '" y="' + (T + ih + 14) + '" font-size="10" fill="#334155" text-anchor="middle">' + t.date.slice(5).replace('-', '/') + '</text>';
+  }).join('');
+  return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '" xmlns="http://www.w3.org/2000/svg">' + g + bars + '</svg>';
+}
+function _ptRcResultTable(items, title){
+  var th = function(t, w){ return '<th style="padding:6px 4px;border:1px solid #cbd5e1;background:#e0e7ff;font-size:11px;color:#1e293b;font-weight:700' + (w ? ';width:' + w : '') + '">' + t + '</th>'; };
+  var td = function(t, c){ return '<td style="padding:5px 4px;border:1px solid #e2e8f0;font-size:11.5px;text-align:center' + (c ? ';' + c : '') + '">' + t + '</td>'; };
+  return '<table style="width:100%;border-collapse:collapse"><tr>' + th(title) + th('배점', '13%') + th('득점', '13%') + th('평균', '13%') + th('개인백분위', '15%') + th('평균백분위', '15%') + '</tr>'
+    + items.map(function(it){ return '<tr>' + td(_esc(it.name), 'text-align:left;padding-left:8px') + td(_ptRcNum(it.sc)) + td(_ptRcNum(it.got), 'font-weight:700;color:#5b21b6') + td(_ptRcNum(it.avg)) + td(_ptRcPct(it.pMy), 'font-weight:700') + td(_ptRcPct(it.pAvg)) + '</tr>'; }).join('')
+    + '</table>';
+}
+function _ptRcSection(t){ return '<div style="background:#e0e7ff;color:#1e3a8a;font-weight:800;font-size:13px;padding:5px 12px;border-left:4px solid #4338ca;margin:0 0 8px">&lt;' + t + '&gt;</div>'; }
+function ptRcRenderHtml(R){
+  var u = R.u, md = R.r.session_date, mdS = md.slice(0, 4) + '.' + md.slice(5, 7) + '.' + md.slice(8, 10);
+  var gradeS = R.grade ? R.grade + '학년' : '';
+  var legend = '<div style="display:flex;gap:12px;font-size:10px;color:#475569;justify-content:flex-end;margin-bottom:4px"><span><i style="display:inline-block;width:10px;height:10px;background:#7c3aed;margin-right:4px"></i>개인</span><span><i style="display:inline-block;width:10px;height:10px;background:#38bdf8;margin-right:4px"></i>평균(' + R.n + '명)</span></div>';
+  var th = function(t){ return '<th style="padding:5px 4px;border:1px solid #cbd5e1;background:#e0e7ff;font-size:11px;color:#1e293b">' + t + '</th>'; };
+  var td = function(t, c){ return '<td style="padding:4px 4px;border:1px solid #e2e8f0;font-size:11.5px;text-align:center' + (c ? ';' + c : '') + '">' + t + '</td>'; };
+  var qRows = R.qs.map(function(x){
+    var ox = x.ok ? '<span style="color:#2563eb;font-weight:800">O</span>' : x.partial ? '<span style="color:#d97706;font-weight:800">△</span>' : '<span style="color:#dc2626;font-weight:800">X</span>';
+    return '<tr>' + td(x.q) + td(ox) + td(_ptRcNum(x.sc)) + td(_esc(x.unit || '-'), 'text-align:left;padding-left:6px') + td(_esc(x.area || '-')) + td(_ptRcPct(x.rate)) + '</tr>';
+  }).join('');
+  var trendRows = R.trend.slice().reverse().map(function(t){ return '<tr>' + td(t.date.slice(5).replace('-', '/')) + td(_ptRcNum(t.score), 'font-weight:700;color:#5b21b6') + td(_ptRcNum(t.avg)) + '</tr>'; }).join('');
+  var warn = R.hasMeta ? '' : '<div style="background:#fef3c7;color:#92400e;font-size:11px;padding:6px 10px;border-radius:6px;margin-bottom:8px">⚠ 이 회차(' + _esc(gradeS || '공통') + ') 문항 메타가 없어 단원·내용영역 분석이 비어 있습니다 — [포텐셜 세팅 → 문항 메타]에서 입력</div>';
+  var box = 'border:1.5px solid #c7d2fe;border-radius:8px;padding:12px;background:#fff';
+  return '<div style="font-family:\'맑은 고딕\',\'Malgun Gothic\',sans-serif;color:#1e293b;width:1400px;box-sizing:border-box;padding:22px;background:#fff">'
+    + '<div style="display:flex;gap:18px">'
+    /* ── 왼쪽 ── */
+    + '<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:14px">'
+    +   '<div style="' + box + ';display:flex;gap:18px;align-items:stretch">'
+    +     '<div style="flex:0 0 300px;display:flex;flex-direction:column;justify-content:center;align-items:center;border-right:1px dashed #c7d2fe;padding-right:14px">'
+    +       '<div style="font-size:11px;color:#dc2626;font-weight:700">가르치는 열정의 온도가 다르다!</div>'
+    +       '<div style="font-size:30px;font-weight:900;color:#dc2626;letter-spacing:1px;margin:2px 0">\'포텐셜\'</div>'
+    +       '<div style="font-size:26px;font-weight:900;color:#1e3a8a;letter-spacing:2px">BEST<span style="color:#f59e0b">!</span>AN</div>'
+    +       '<div style="font-size:9px;color:#64748b;letter-spacing:3px">MATH ACADEMY</div>'
+    +       '<div style="font-size:15px;font-weight:900;color:#f59e0b;margin-top:8px;text-align:center;line-height:1.25">베스티안은 언제나<br>결과로 증명합니다.</div>'
+    +     '</div>'
+    +     '<div style="flex:1;font-size:14px;line-height:1.9">'
+    +       '<div><b style="display:inline-block;width:88px;letter-spacing:6px">학교</b>: ' + _esc(u.school || '') + ' ' + _esc(gradeS) + '</div>'
+    +       '<div><b style="display:inline-block;width:88px;letter-spacing:6px">담당</b>: ' + _esc(R.teacher ? R.teacher + ' T' : '-') + '</div>'
+    +       '<div><b style="display:inline-block;width:88px;letter-spacing:6px">이름</b>: <span style="font-weight:800">' + _esc(u.name) + '</span></div>'
+    +       '<div><b style="display:inline-block;width:88px;letter-spacing:6px">점수</b>: <span style="font-size:20px;font-weight:900;color:#5b21b6">' + _ptRcNum(R.total) + '</span> <span style="font-size:11px;color:#64748b">(Level ' + R.level + ' · ' + mdS + ')</span></div>'
+    +       '<div><b style="display:inline-block;width:88px;letter-spacing:2px">예상 등급</b>: </div>'
+    +     '</div>'
+    +   '</div>'
+    +   '<div style="' + box + '">' + _ptRcSection('평가 내용 및 문항 결과') + warn
+    +     '<table style="width:100%;border-collapse:collapse"><tr>' + th('문항') + th('정답') + th('배점') + th('단원') + th('내용영역') + th('정답률') + '</tr>' + qRows + '</table>'
+    +   '</div>'
+    +   '<div style="' + box + '">' + _ptRcSection('내용영역 분석') + legend
+    +     '<div style="display:flex;gap:14px;align-items:center"><div style="flex:1;min-width:0">' + _ptRcBars(R.areas) + '</div><div style="flex:0 0 230px">' + _ptRcRadar(R.areas, 230) + '</div></div>'
+    +   '</div>'
+    + '</div>'
+    /* ── 오른쪽 ── (누적 점수는 좌우 높이를 맞추려 오른쪽 맨 아래에) */
+    + '<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:14px">'
+    +   '<div style="' + box + '">' + _ptRcSection('단원 분석') + legend
+    +     '<div style="display:flex;gap:14px;align-items:center"><div style="flex:1;min-width:0">' + _ptRcBars(R.units) + '</div><div style="flex:0 0 230px">' + _ptRcRadar(R.units, 230) + '</div></div>'
+    +   '</div>'
+    +   '<div style="' + box + '">' + _ptRcSection('단원 결과') + _ptRcResultTable(R.units, '영역') + '</div>'
+    +   '<div style="' + box + '">' + _ptRcSection('내용영역 분석') + _ptRcResultTable(R.areas, '영역') + '</div>'
+    +   '<div style="' + box + '">' + _ptRcSection('누적 점수 (최근 ' + R.trend.length + '회)')
+    +     '<div style="display:flex;gap:14px;align-items:flex-start"><div style="flex:0 0 220px"><table style="width:100%;border-collapse:collapse"><tr>' + th('날짜') + th('점수') + th('평균') + '</tr>' + (trendRows || '<tr>' + td('-') + td('-') + td('-') + '</tr>') + '</table></div>'
+    +     '<div style="flex:1">' + (R.trend.length ? _ptRcTrend(R.trend, 400, 170) : '') + '</div></div>'
+    +   '</div>'
+    +   '<div style="font-size:10px;color:#94a3b8;text-align:right">평균·정답률 = 같은 회차 · ' + _esc(gradeS || '전 학년') + ' · Level ' + R.level + ' 응시자 ' + R.n + '명(전체 분원) 기준</div>'
+    + '</div>'
+    + '</div></div>';
+}
+
+/* ── 화면: 회차·학생 고르기 → 미리보기 → 이미지 ── */
+async function ptRcOpen(date){
+  document.getElementById('pt-report-modal')?.remove();
+  document.getElementById('pt-rc-modal')?.remove();
+  if (!Object.keys(_wsRowsByDate.potential || {}).length) { try { await wsLoadSessions('potential'); } catch(e){} }
+  var cur = date || document.getElementById('pt-date')?.value || '';
+  var dates = _ptRcSessionDates().slice().reverse();
+  if (cur && dates.indexOf(cur) === -1) dates.unshift(cur);
+  var opts = dates.map(function(d){
+    var rows = (_wsRowsByDate.potential || {})[d] || []; var row = rows.find(function(r){ return !r.branch_id && !r.grade; }) || rows[0];
+    var lab = row ? wsRoundLabel('potential', row) : '';
+    return '<option value="' + d + '"' + (d === cur ? ' selected' : '') + '>' + _esc(d) + (lab ? ' · ' + _esc(lab) : '') + '</option>';
+  }).join('');
+  var modal = document.createElement('div');
+  modal.id = 'pt-rc-modal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:3000;display:flex;align-items:center;justify-content:center;padding:16px';
+  var inner = document.createElement('div');
+  inner.style.cssText = 'background:#fff;border-radius:16px;max-width:560px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.2);overflow:hidden;max-height:90vh;display:flex;flex-direction:column';
+  inner.innerHTML =
+    '<div style="background:#5B21B6;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0">'
+      +'<div style="font-size:15px;font-weight:800;color:#fff">📊 포텐셜 회차 성적표</div>'
+      +'<button onclick="document.getElementById(\'pt-rc-modal\').remove()" style="background:rgba(255,255,255,0.15);border:none;color:#fff;width:30px;height:30px;border-radius:50%;font-size:18px;cursor:pointer;line-height:1">&times;</button>'
+    +'</div>'
+    +'<div style="padding:12px 16px;border-bottom:1px solid #ede9fe;display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-shrink:0">'
+      +'<select id="pt-rc-date" onchange="ptRcLoadList()" style="padding:7px 10px;border:1.5px solid #c4b5fd;border-radius:8px;font-size:13px;outline:none;background:#fff;min-width:200px">' + opts + '</select>'
+      +'<select id="pt-rc-grade" onchange="ptRcRenderList()" style="padding:7px 10px;border:1.5px solid #c4b5fd;border-radius:8px;font-size:13px;outline:none;background:#fff"><option value="">전체 학년</option><option value="1">1학년</option><option value="2">2학년</option><option value="3">3학년</option></select>'
+      +'<select id="pt-rc-level" onchange="ptRcRenderList()" style="padding:7px 10px;border:1.5px solid #c4b5fd;border-radius:8px;font-size:13px;outline:none;background:#fff"><option value="">A·B</option><option value="A">A</option><option value="B">B</option></select>'
+      +'<input id="pt-rc-search" type="text" placeholder="이름" oninput="ptRcRenderList()" style="flex:1;min-width:90px;padding:7px 10px;border:1.5px solid #ddd6fe;border-radius:8px;font-size:13px;outline:none">'
+    +'</div>'
+    +'<div id="pt-rc-list" style="overflow-y:auto;flex:1;padding:8px 12px"><div style="text-align:center;padding:20px;color:#9ca3af">불러오는 중...</div></div>';
+  modal.appendChild(inner);
+  modal.addEventListener('click', function(e){ if (e.target === modal) modal.remove(); });
+  document.body.appendChild(modal);
+  await ptRcLoadList();
+}
+async function ptRcLoadList(){
+  var d = document.getElementById('pt-rc-date')?.value, box = document.getElementById('pt-rc-list');
+  if (!d || !box) return;
+  box.innerHTML = '<div style="text-align:center;padding:20px;color:#9ca3af">불러오는 중...</div>';
+  try { await ptRcFetch(d); } catch(e){ box.innerHTML = '<div style="color:#dc2626;padding:16px">불러오기 실패: ' + _esc(e.message || e) + '</div>'; return; }
+  ptRcRenderList();
+}
+function ptRcRenderList(){
+  var box = document.getElementById('pt-rc-list'); if (!box) return;
+  var gF = document.getElementById('pt-rc-grade')?.value || '', lF = document.getElementById('pt-rc-level')?.value || '', q = (document.getElementById('pt-rc-search')?.value || '').trim();
+  /* 선생님은 지금 출석부에 보이는(담당·공동관리) 학생만 */
+  var mine = (currentUser && currentUser.role === 'teacher' && Array.isArray(_ptStudents) && _ptStudents.length) ? new Set(_ptStudents.map(function(s){ return s.id; })) : null;
+  var list = _ptRc.rows.map(function(r){ return { r: r, u: _ptRc.users[r.student_id] }; })
+    .filter(function(x){ return x.u && _ptRcTook(x.r, x.u) && (!mine || mine.has(x.r.student_id)); })
+    .filter(function(x){ return (!gF || _ptRcGrade(x.u) === gF) && (!lF || _ptRcLevel(x.r, x.u) === lF) && (!q || String(x.u.name || '').indexOf(q) !== -1); })
+    .sort(function(a, b){ return String(a.u.name).localeCompare(String(b.u.name), 'ko'); });
+  _ptRc.list = list.map(function(x){ return x.r.student_id; });
+  var metaG = Object.keys(_ptRc.meta);
+  var head = '<div style="font-size:11px;color:#6b7280;padding:4px 2px 8px">응시 ' + _ptRc.rows.filter(function(r){ return _ptRcTook(r, _ptRc.users[r.student_id]); }).length + '명 · 표시 ' + list.length + '명 · 문항 메타: ' + (metaG.length ? metaG.map(_ptMetaGradeLabel).join(', ') : '<span style="color:#dc2626">없음</span>') + '</div>';
+  if (!list.length) { box.innerHTML = head + '<div style="text-align:center;padding:20px;color:#9ca3af">응시 기록(O/X 입력)이 있는 학생이 없습니다</div>'; return; }
+  box.innerHTML = head + list.map(function(x, i){
+    var sc = (x.r.score === null || x.r.score === undefined || x.r.score === '') ? '-' : x.r.score;
+    return '<div onclick="ptRcShow(' + i + ')" style="display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid #ede9fe;border-radius:8px;margin-bottom:6px;cursor:pointer;background:#faf5ff">'
+      + '<div style="font-weight:800;color:#1e293b;min-width:64px">' + _esc(x.u.name) + '</div>'
+      + '<div style="font-size:11px;color:#64748b;flex:1">' + _esc((x.u.school || '') + ' ' + (_ptRcGrade(x.u) ? _ptRcGrade(x.u) + '학년' : '')) + '</div>'
+      + '<div style="font-size:11px;font-weight:700;color:#5b21b6">Lv ' + _ptRcLevel(x.r, x.u) + '</div>'
+      + '<div style="font-size:12px;font-weight:800;color:#1e3a8a;min-width:40px;text-align:right">' + _esc(String(sc)) + '</div>'
+      + '</div>';
+  }).join('');
+}
+function ptRcShow(i){
+  var sid = _ptRc.list[i]; if (!sid) return;
+  _ptRc.idx = i;
+  var R = ptRcBuild(sid); if (!R) { alert('성적표 자료를 만들 수 없습니다.'); return; }
+  document.getElementById('pt-rc-view')?.remove();
+  var v = document.createElement('div');
+  v.id = 'pt-rc-view';
+  v.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:3100;display:flex;flex-direction:column;align-items:center;padding:12px;overflow:auto';
+  v.innerHTML =
+    '<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-shrink:0">'
+      + '<button onclick="ptRcShow(' + (i - 1) + ')" ' + (i <= 0 ? 'disabled' : '') + ' style="padding:7px 12px;border:none;border-radius:8px;background:#fff;color:#5b21b6;font-weight:700;cursor:pointer">◀ 이전</button>'
+      + '<div style="color:#fff;font-weight:800;font-size:14px">' + _esc(R.u.name) + ' · ' + _esc(R.r.session_date) + ' <span style="font-weight:400;font-size:12px;opacity:.8">(' + (i + 1) + '/' + _ptRc.list.length + ')</span></div>'
+      + '<button onclick="ptRcShow(' + (i + 1) + ')" ' + (i >= _ptRc.list.length - 1 ? 'disabled' : '') + ' style="padding:7px 12px;border:none;border-radius:8px;background:#fff;color:#5b21b6;font-weight:700;cursor:pointer">다음 ▶</button>'
+      + '<button id="pt-rc-img-btn" onclick="ptRcImage()" style="padding:7px 14px;border:none;border-radius:8px;background:#7c3aed;color:#fff;font-weight:700;cursor:pointer">🖼️ 이미지</button>'
+      + '<button onclick="document.getElementById(\'pt-rc-view\').remove()" style="padding:7px 12px;border:none;border-radius:8px;background:#fff;color:#334155;font-weight:700;cursor:pointer">닫기</button>'
+    + '</div>'
+    + '<div id="pt-rc-sheet" style="transform-origin:top center;box-shadow:0 10px 40px rgba(0,0,0,.4);border-radius:6px;overflow:hidden">' + ptRcRenderHtml(R) + '</div>';
+  v.addEventListener('click', function(e){ if (e.target === v) v.remove(); });
+  document.body.appendChild(v);
+  var sheet = document.getElementById('pt-rc-sheet');
+  var scale = Math.min(1, (window.innerWidth - 40) / 1400);
+  if (scale < 1) { sheet.style.transform = 'scale(' + scale + ')'; sheet.style.marginBottom = (-(1 - scale) * sheet.offsetHeight) + 'px'; }
+  v.dataset.sid = sid;
+}
+async function ptRcImage(){
+  if (typeof html2canvas === 'undefined') { alert('이미지 라이브러리(html2canvas)가 로드되지 않았습니다.'); return; }
+  var sid = document.getElementById('pt-rc-view')?.dataset.sid; if (!sid) return;
+  var R = ptRcBuild(sid); if (!R) return;
+  var btn = document.getElementById('pt-rc-img-btn'); if (btn) { btn.disabled = true; btn.textContent = '생성 중...'; }
+  var renderDiv = document.getElementById('pt-report-render');
+  if (!renderDiv) { renderDiv = document.createElement('div'); renderDiv.id = 'pt-report-render'; renderDiv.style.cssText = 'position:absolute;left:-9999px;top:0;background:#fff'; document.body.appendChild(renderDiv); }
+  renderDiv.innerHTML = ptRcRenderHtml(R);
+  try {
+    var canvas = await html2canvas(renderDiv, { backgroundColor: '#fff', scale: 2, useCORS: true, logging: false, width: 1400, height: renderDiv.scrollHeight });
+    var result = await shareOrCopyCanvas(canvas, R.u.name + '_' + R.r.session_date + '_포텐셜성적표.png');
+    var label = result.method === 'share' ? '✅ 공유 완료!' : result.method === 'clipboard' ? '✅ 클립보드 복사됨!' : result.method === 'cancelled' ? '' : '📥 이미지 저장됨';
+    if (label) { var toast = document.createElement('div'); toast.style.cssText = 'position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:#5B21B6;color:#fff;padding:10px 20px;border-radius:10px;font-size:13px;font-weight:700;z-index:4000'; toast.textContent = label; document.body.appendChild(toast); setTimeout(function(){ toast.remove(); }, 2000); }
+  } catch(e) { console.error('[ptRcImage]', e); alert('이미지 생성 오류: ' + (e && e.message ? e.message : e)); }
+  finally { renderDiv.innerHTML = ''; if (btn) { btn.disabled = false; btn.textContent = '🖼️ 이미지'; } }
+}
+
 function ptGetQuestions(level, date) {
   var scores = (date && _ptScoreOverrides[date]) ? _ptScoreOverrides[date] : PT_SCORES;
   var isB = (level||'').toUpperCase() === 'B';
@@ -12638,6 +12957,10 @@ function ptOpenReportModal(){
       +'<button onclick="ptReportModal_openList()" style="padding:16px;border:2px solid #ddd6fe;border-radius:12px;background:#faf5ff;color:#5B21B6;font-size:15px;font-weight:700;cursor:pointer;text-align:left;display:flex;align-items:center;gap:12px">'
         +'<span style="font-size:28px">📂</span>'
         +'<div><div style="font-size:14px;font-weight:800">저장된 리포트</div><div style="font-size:12px;color:#7c3aed;margin-top:2px;font-weight:400">작성된 리포트 조회 및 이미지 저장</div></div>'
+      +'</button>'
+      +'<button onclick="ptRcOpen()" style="padding:16px;border:2px solid #ddd6fe;border-radius:12px;background:#faf5ff;color:#5B21B6;font-size:15px;font-weight:700;cursor:pointer;text-align:left;display:flex;align-items:center;gap:12px">'
+        +'<span style="font-size:28px">📊</span>'
+        +'<div><div style="font-size:14px;font-weight:800">회차 성적표</div><div style="font-size:12px;color:#7c3aed;margin-top:2px;font-weight:400">문항·단원·내용영역 분석 + 최근 5회 추이 (문항 메타 필요)</div></div>'
       +'</button>'
     +'</div>';
   modal.appendChild(inner);
