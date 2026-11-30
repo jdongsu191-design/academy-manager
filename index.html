@@ -12164,12 +12164,12 @@ async function ptMetaOpen(date){
       +'<button onclick="ptMetaSave()" style="padding:6px 14px;border:none;border-radius:8px;background:#5b21b6;color:#fff;font-size:12px;font-weight:700;cursor:pointer">💾 저장</button>'
     +'</div>'
     +'<div id="ptm-paste-wrap" style="display:none;padding:10px 20px;border-bottom:1px solid #ede9fe;background:#faf5ff;flex-shrink:0">'
-      +'<div style="font-size:11px;color:#6b7280;margin-bottom:6px">한/글 표를 복사해 아래에 붙여 넣고 [표에 넣기]. 머리글(문항·단원·내용영역·배점)이 있으면 그 순서를 따르고, 없으면 <b>번호 · 단원 · 내용영역 · 배점</b> 순으로 봅니다. 배점이 한 칸이면 1~4는 B, 9~12는 A, 5~8은 A·B 모두에 넣습니다.</div>'
+      +'<div style="font-size:11px;color:#6b7280;margin-bottom:6px">한/글 표를 그대로 복사해 아래에 붙여 넣고 [표에 넣기]. 구분(B전용·공통·A전용)·번호·단원·영역·배점 열을 알아서 찾고, 공통 행의 A/B 분할 배점(A 12.6 / B 14)도 읽습니다. 번호 열이 없으면 위에서부터 1번 순으로 봅니다.</div>'
       +'<textarea id="ptm-paste" rows="5" style="width:100%;box-sizing:border-box;padding:8px;border:1.5px solid #ddd6fe;border-radius:8px;font-size:12px;font-family:inherit;outline:none" placeholder="문항\t단원\t내용영역\t배점&#10;1\tⅢ. 입체 도형\t기본개념\t10.8"></textarea>'
       +'<div style="text-align:right;margin-top:6px"><button onclick="ptMetaApplyText()" style="padding:6px 12px;border:none;border-radius:8px;background:#7c3aed;color:#fff;font-size:12px;font-weight:700;cursor:pointer">표에 넣기</button></div>'
     +'</div>'
     +'<div style="padding:12px 20px;overflow-y:auto;flex:1">'
-      +'<div style="font-size:11px;color:#9ca3af;margin-bottom:8px">칸 위에 바로 붙여 넣어도 됩니다 — 붙여 넣은 칸부터 오른쪽·아래로 채우고, 첫 칸이 1~12 숫자면 문항 번호로 보고 그 행에 넣습니다. 회색 칸은 그 레벨이 풀지 않는 문항.</div>'
+      +'<div style="font-size:11px;color:#9ca3af;margin-bottom:8px">칸 위에 바로 붙여 넣어도 됩니다 — 문항 번호가 있는 표면 번호대로, 없으면 붙여 넣은 칸부터 오른쪽·아래로 채웁니다. 회색 칸은 그 레벨이 풀지 않는 문항.</div>'
       +'<datalist id="ptm-areas">' + PT_META_AREAS.map(function(a){ return '<option value="' + _esc(a) + '">'; }).join('') + '</datalist>'
       +'<table style="width:100%;border-collapse:collapse" id="ptm-table"><thead><tr style="background:#f5f3ff">'
         +'<th style="padding:6px;font-size:11px;color:#5b21b6;width:70px">문항</th>'
@@ -12227,67 +12227,99 @@ function ptMetaTogglePaste(){
   w.style.display = (w.style.display === 'none') ? '' : 'none';
   if (w.style.display !== 'none') document.getElementById('ptm-paste')?.focus();
 }
-/* 붙여 넣은 글 → 행 배열. 한/글·엑셀 표는 탭 구분, 줄은 개행. 탭이 없으면 2칸 이상 공백·'|' 로도 나눠 본다 */
+/* 붙여 넣은 글 → 행 배열. 한/글·엑셀 표는 탭 구분, 줄은 개행. 탭이 없으면 2칸 이상 공백·'|' 로도 나눠 본다.
+   칸을 큰따옴표로 감싼 것(줄바꿈 든 칸)은 따옴표를 뗀다 */
 function ptMetaParseText(text){
   var lines = String(text || '').replace(/\r/g, '').split('\n').map(function(l){ return l.replace(/\s+$/, ''); }).filter(function(l){ return l.trim(); });
   return lines.map(function(l){
     var cells = l.indexOf('\t') !== -1 ? l.split('\t') : (l.indexOf('|') !== -1 ? l.split('|') : l.split(/\s{2,}/));
-    return cells.map(function(c){ return c.trim(); });
+    return cells.map(function(c){ return c.trim().replace(/^"(.*)"$/, '$1').trim(); });
   });
 }
-function _ptMetaIsNum(v){ return /^\d{1,2}$/.test(String(v || '').trim()) && +v >= 1 && +v <= 12; }
-/* 표 칸 위 붙여넣기 — 그 칸부터 오른쪽·아래로. 첫 칸이 문항 번호면 그 행으로 */
+function _ptMetaIsNum(v){ var m = String(v || '').trim().match(/^(\d{1,2})\s*번?$/); return !!m && +m[1] >= 1 && +m[1] <= 12; }
+function _ptMetaIsScore(v){ return /^-?\d+(\.\d+)?$/.test(String(v || '').trim()); }
+function _ptMetaIsGroup(v){ return /^(B\s*전용|공통|A\s*전용|B|A)$/i.test(String(v || '').trim()); }   // 구분 열 또는 A/B 분할 표시
+function _ptMetaIsHeader(cells){ return !cells.some(_ptMetaIsNum) && cells.some(function(c){ return /단원|영역|배점|문항|번호/.test(c); }); }
+/* 한/글 표 한 줄을 읽는다. 칸을 왼쪽부터 보며:
+   - 첫 비어 있지 않은 칸이 1~12(또는 'N번') 이면 문항 번호. 그 앞에 구분 칸(B전용/공통/A전용)이 있어도 된다
+   - 'A' / 'B' 한 글자 칸은 바로 뒤 숫자의 레벨 표시(공통 행의 분할 배점)
+   - 숫자 칸은 배점 (레벨 표시가 없으면 그 문항을 푸는 레벨 모두에)
+   - 나머지 글 칸은 순서대로 단원 → 내용(행동)영역
+   번호 없는 줄(분할 칸의 둘째 줄 'B 14')은 바로 앞 문항에 이어 붙인다 */
+function ptMetaApplyRows(rows){
+  var lastQ = 0, seen = {}, skipped = 0;
+  rows.forEach(function(cells){
+    if (_ptMetaIsHeader(cells)) return;
+    var q = 0, texts = [], scores = [], level = null, numDone = false;
+    cells.forEach(function(c){
+      if (!c) return;
+      if (!numDone && !q) {
+        if (_ptMetaIsNum(c)) { q = +c.match(/\d+/)[0]; numDone = true; return; }
+        if (/^(B\s*전용|공통|A\s*전용)$/i.test(c)) return;          // 구분 열 — 번호는 그 뒤
+        numDone = true;                                               // 번호 없는 줄
+      }
+      if (/^[AB]$/i.test(c)) { level = c.toUpperCase(); return; }
+      if (_ptMetaIsScore(c)) { scores.push({ v: c, level: level }); level = null; return; }
+      if (/^(B\s*전용|공통|A\s*전용)$/i.test(c)) return;
+      texts.push(c);
+    });
+    if (!q) {
+      if (!lastQ || (!texts.length && !scores.length)) { skipped++; return; }
+      q = lastQ;                                                      // 이어지는 줄
+    } else {
+      lastQ = q;
+      if (texts[0] !== undefined) _ptMetaSet(q, 'unit', texts[0]);
+      if (texts[1] !== undefined) _ptMetaSet(q, 'area', texts[1]);
+      seen[q] = 1;
+    }
+    scores.forEach(function(sc){
+      if (sc.level === 'A') { if (q >= 5) _ptMetaSet(q, 'score_a', sc.v); }
+      else if (sc.level === 'B') { if (q <= 8) _ptMetaSet(q, 'score_b', sc.v); }
+      else { if (q >= 5) _ptMetaSet(q, 'score_a', sc.v); if (q <= 8) _ptMetaSet(q, 'score_b', sc.v); }
+    });
+  });
+  return { n: Object.keys(seen).length, skipped: skipped };
+}
+/* 붙여 넣은 표에 문항 번호(또는 구분 열)가 있는가 — 있으면 위치와 무관하게 ptMetaApplyRows 로 읽는다 */
+function _ptMetaRowsNumbered(rows){
+  return rows.some(function(cells){
+    var first = cells.find(function(c){ return c; });
+    if (_ptMetaIsNum(first)) return true;
+    if (/^(B\s*전용|공통|A\s*전용)$/i.test(first || '')) { var i = cells.indexOf(first); return _ptMetaIsNum(cells.slice(i + 1).find(function(c){ return c; })); }
+    return false;
+  });
+}
+/* 표 칸 위 붙여넣기 — 번호 있는 표면 번호대로, 아니면 그 칸부터 오른쪽·아래로 */
 function ptMetaGridPaste(ev){
   var text = (ev.clipboardData || window.clipboardData)?.getData('text') || '';
   if (text.indexOf('\t') === -1 && text.indexOf('\n') === -1) return;   // 한 칸 값은 기본 붙여넣기
   ev.preventDefault();
-  var el = ev.target, q0 = +el.dataset.q, f0 = PT_META_COLS.indexOf(el.dataset.f);
-  var rows = ptMetaParseText(text), n = 0;
+  var rows = ptMetaParseText(text), st = document.getElementById('ptm-state');
+  if (_ptMetaRowsNumbered(rows)) {
+    var res = ptMetaApplyRows(rows);
+    if (st) st.textContent = res.n + '문항 채움' + (res.skipped ? ' · ' + res.skipped + '줄 건너뜀' : '') + ' (저장 전)';
+    return;
+  }
+  var el = ev.target, q0 = +el.dataset.q, f0 = PT_META_COLS.indexOf(el.dataset.f), n = 0;
   rows.forEach(function(cells, ri){
-    var q = q0 + ri, fi = f0;
-    if (cells.length && _ptMetaIsNum(cells[0]) && f0 === 0) { q = +cells[0]; cells = cells.slice(1); }
-    if (q < 1 || q > 12) return;
+    var q = q0 + ri; if (q < 1 || q > 12) return;
     cells.forEach(function(v, ci){
-      var f = PT_META_COLS[fi + ci]; if (!f) return;
+      var f = PT_META_COLS[f0 + ci]; if (!f) return;
       if (_ptMetaScoreAllowed(q, f)) { _ptMetaSet(q, f, v); n++; }
     });
   });
-  var st = document.getElementById('ptm-state'); if (st) st.textContent = n + '칸 채움 (저장 전)';
+  if (st) st.textContent = n + '칸 채움 (저장 전)';
 }
-/* [붙여넣기 영역] — 머리글이 있으면 열 이름으로, 없으면 번호·단원·영역·배점(·B배점) 순 */
+/* [붙여넣기 영역] — 번호 있는 표(한/글)는 ptMetaApplyRows, 번호가 없으면 위에서부터 1번 순 */
 function ptMetaApplyText(){
   var rows = ptMetaParseText(document.getElementById('ptm-paste')?.value);
   if (!rows.length) { alert('붙여 넣은 내용이 없습니다.'); return; }
-  var map = null;   // 열 index → 필드
-  var head = rows[0];
-  if (!_ptMetaIsNum(head[0]) && head.some(function(h){ return /단원|영역|배점|문항|번호/.test(h); })) {
-    map = head.map(function(h){
-      h = h.replace(/\s/g, '');
-      if (/문항|번호/.test(h)) return 'num';
-      if (/단원/.test(h)) return 'unit';
-      if (/영역|내용|유형/.test(h)) return 'area';
-      if (/배점|점수/.test(h)) return /A/i.test(h) ? 'score_a' : /B/i.test(h) ? 'score_b' : 'score';
-      return null;
-    });
-    rows = rows.slice(1);
-  } else {
-    map = ['num', 'unit', 'area', 'score', 'score_b'];
+  if (!_ptMetaRowsNumbered(rows)) {
+    var k = 0;
+    rows = rows.filter(function(c){ return !_ptMetaIsHeader(c); }).map(function(cells){ k++; return [String(k)].concat(cells); });
   }
-  if (map.indexOf('num') === -1) { alert('문항 번호 열을 찾지 못했습니다. 머리글에 "문항" 또는 "번호"가 있어야 합니다.'); return; }
-  var n = 0, skipped = 0;
-  rows.forEach(function(cells){
-    var qi = map.indexOf('num'); var q = +String(cells[qi] || '').replace(/[^0-9]/g, '');
-    if (!(q >= 1 && q <= 12)) { skipped++; return; }
-    cells.forEach(function(v, ci){
-      var f = map[ci]; if (!f || f === 'num') return;
-      if (f === 'score') {   // 배점 한 칸: 그 문항을 푸는 레벨 쪽에 (공통은 둘 다)
-        if (q >= 5) _ptMetaSet(q, 'score_a', v);
-        if (q <= 8) _ptMetaSet(q, 'score_b', v);
-      } else if (_ptMetaScoreAllowed(q, f)) _ptMetaSet(q, f, v);
-    });
-    n++;
-  });
-  var st = document.getElementById('ptm-state'); if (st) st.textContent = n + '문항 채움' + (skipped ? ' · ' + skipped + '줄 건너뜀(번호 없음)' : '') + ' (저장 전)';
+  var res = ptMetaApplyRows(rows);
+  var st = document.getElementById('ptm-state'); if (st) st.textContent = res.n + '문항 채움' + (res.skipped ? ' · ' + res.skipped + '줄 건너뜀' : '') + ' (저장 전)';
   var w = document.getElementById('ptm-paste-wrap'); if (w) w.style.display = 'none';
 }
 async function ptMetaCopyPrev(){
