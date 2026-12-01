@@ -6,6 +6,12 @@
   var directToken = '', directReady = false;
   var $ = function (id) { return document.getElementById(id); };
   var originalRender = eoRender, originalReset = eoReset, originalSetFile = eoSetFile;
+  function requireEnglish(health) {
+    if (!health || !health.ok || !Array.isArray(health.capabilities) || health.capabilities.indexOf('english') < 0) {
+      throw new Error('영어를 지원하지 않는 처리 프로그램입니다. 최신 프로그램으로 업데이트하고 기존 프로그램을 종료한 뒤 다시 실행하세요.');
+    }
+    return health;
+  }
   function token() { return directToken || $('eo-codex-token').value.trim(); }
   function disconnected() {
     directReady = false; directToken = ''; relayReady = false; connecting = false; clearInterval(helloTimer);
@@ -23,7 +29,7 @@
         directToken = m.token; connecting = 'verifying';
         $('eo-codex-status').textContent = '백그라운드 연결 확인 중';
         try {
-          await directCall('/health'); directReady = true; connecting = false;
+          requireEnglish(await directCall('/health')); directReady = true; connecting = false;
           relayWindow.postMessage({type:'bmaps-ack', direct:true}, base);
           $('eo-codex-status').textContent = 'Codex 연결됨 · 창 닫기 가능';
           eoMsg('백그라운드 연결 완료. 승인 창을 닫아도 Codex 분석을 사용할 수 있습니다.');
@@ -31,7 +37,7 @@
           directToken = ''; directReady = false; connecting = false;
           relayWindow.postMessage({type:'bmaps-ack', direct:false}, base);
           $('eo-codex-status').textContent = '팝업 연결 · 직접 연결 차단';
-          eoMsg('브라우저에서 이 사이트의 로컬 네트워크 접근을 허용한 뒤 Codex 연결을 다시 누르세요. 현재는 승인 창을 유지해야 합니다.', true);
+          eoMsg(message(e) + ' · 직접 연결을 확인하지 못했습니다. 처리 프로그램과 로컬 네트워크 허용을 확인하세요.', true);
         }
       } else {
         relayWindow.postMessage({type:'bmaps-ack',direct:false}, base);
@@ -117,7 +123,7 @@
   }
   eoRender = function () {
     if (!draft || _eo.sets !== draft.sets) return originalRender();
-    var reviews = draft.codexReview || [], issues = [].concat.apply([], reviews.map(function (r) { return r.issues || []; }));
+    var reviews = draft.codexReview || [], issues = (draft.warnings || []).concat([].concat.apply([], reviews.map(function (r) { return r.issues || []; })));
     $('eo-result').innerHTML = '<div class="eo-warn"><b>Codex 검토가 포함된 분석 초안 · 실제 배포 상태는 시험 목록에서 확인하세요.</b><br>'
       + reviews.map(function (r) { return eoEsc(r.pages.join(', ') + '쪽: ' + r.summary); }).join('<br>')
       + (issues.length ? '<br><b>확인 필요</b><br>' + issues.map(eoEsc).join('<br>') : '<br>자동 검토에서 보고된 문제 없음 · 등록 전 원본을 확인하세요.')
@@ -130,7 +136,7 @@
   eoReset = function () { if (running || _eo.busy) return; draft = null; originalReset(); if(window.eoClearAnswerFile)eoClearAnswerFile(); if(window.eoInvalidateAnswers)eoInvalidateAnswers(); };
   eoSetFile = function (file) { if (running || _eo.busy) return; draft = null; if(window.eoInvalidateAnswers)eoInvalidateAnswers(); _eo.sets = []; $('eo-result').replaceChildren(); originalSetFile(file); };
   window.eoCodexCheck = async function () {
-    try { await call('/health'); $('eo-codex-status').textContent = directReady ? 'Codex 연결됨 · 창 닫기 가능' : 'Codex 연결됨'; eoMsg(directReady ? '백그라운드 연결 정상 · 승인 창을 닫아도 됩니다.' : '로컬 Codex 처리 프로그램 연결됨'); }
+    try { requireEnglish(await call('/health')); $('eo-codex-status').textContent = directReady ? 'Codex 연결됨 · 창 닫기 가능' : 'Codex 연결됨'; eoMsg(directReady ? '백그라운드 연결 정상 · 승인 창을 닫아도 됩니다.' : '로컬 Codex 처리 프로그램 연결됨'); }
     catch (e) { disconnected(); eoMsg(message(e), true); }
   };
   async function poll(id) {
@@ -153,7 +159,7 @@
     if (!resume && !_eo.file) { eoMsg('영어 문제지 PDF를 선택하세요.', true); return; }
     busy(true);
     try {
-      await call('/health');
+      requireEnglish(await call('/health'));
       if(window.eoInvalidateAnswers)eoInvalidateAnswers();
       var answerResult=null,answerFile=window.eoAnswerFile;
       if(answerFile){

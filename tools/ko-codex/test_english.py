@@ -57,6 +57,31 @@ class EnglishTests(unittest.TestCase):
         pages = read_doc(pymupdf.open(stream=make_pdf(False), filetype='pdf'))
         self.assertFalse(any(l['size'] >= 18 for l in pages[0]['lines']))
 
+    def test_scaled_a4(self):
+        source = pymupdf.open(stream=make_pdf(False), filetype='pdf')
+        scaled = pymupdf.open()
+        page = scaled.new_page(width=595, height=842)
+        page.show_pdf_page(page.rect, source, 0)
+        result = extract_english(scaled.tobytes())
+        self.assertEqual([q['no'] for s in result['sets'] for q in s['qs']], [16, 17, 18, 36])
+        for s in result['sets']:
+            for owner in [s] + s['qs']:
+                for region in owner['sourceRegions']:
+                    x0, y0, x1, y1 = region['rect']
+                    self.assertTrue(0 <= x0 < x1 <= 595)
+                    self.assertTrue(0 <= y0 < y1 <= 842)
+
+    def test_partial_shared_set(self):
+        result = extract_english(make_pdf(False), 17, 17)
+        self.assertEqual([q['no'] for s in result['sets'] for q in s['qs']], [17])
+        self.assertTrue(result['sets'][0]['sourceRegions'])
+        self.assertEqual(result['sets'][0]['range'], '16~17')
+
+    def test_missing_numbers_are_reported(self):
+        result = extract_english(make_pdf(False), 18, 36)
+        self.assertTrue(result['warnings'])
+        self.assertIn('19', result['warnings'][0])
+
     def test_answers(self):
         doc = pymupdf.open(); p = doc.new_page(width=595, height=842)
         p.insert_text((40, 60), '문항 번호 정답 배점', fontsize=10, fontname='korea')

@@ -173,7 +173,7 @@ window.eaTab = function(t){
 
 /* ── PDF 가져오기 — Codex 결과 적용 ───────────────────────
    eo-codex.js 가 분석을 마치면 eoAcceptAnswers(정답 PDF 결과) → eoPrepareExam() 을 부른다. */
-window.eoInvalidateAnswers = function(){ _ea.rows = []; _ea.draftSets = null; eaRenderApply(); };
+window.eoInvalidateAnswers = function(){ _ea.answerRows = []; _ea.rows = []; _ea.draftSets = null; eaRenderApply(); };
 window.eoAcceptAnswers = function(result){ _ea.answerRows = result && result.rows ? result.rows : []; };
 window.eoPrepareExam = function(){
   if(!_ea.exam){ eoMsg('적용할 시험지를 먼저 고르세요 (2️⃣ 시험지 목록)', true); return; }
@@ -187,7 +187,7 @@ window.eoPrepareExam = function(){
     _ea.draftSets = sets;
     _ea.rows = [];
     sets.forEach(function(s){ s.qs.forEach(function(q){
-      var k = map[q.no] || _ea.keys[q.no] || {};
+      var k = map[q.no] || {}; // A new PDF must not inherit another paper's answer key.
       _ea.rows.push({ no:q.no, answer:k.answer != null ? String(k.answer) : '', points:k.points || q.pts || 2 });
     }); });
     _ea.rows.sort(function(a,b){ return a.no - b.no; });

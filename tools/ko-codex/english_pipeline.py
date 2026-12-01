@@ -25,11 +25,15 @@ def area_of(no):
 def read_doc(doc):
     pages = []
     for pn, page in enumerate(doc, 1):
-        mid = page.rect.width / 2
+        # Compare layout in reference-page units; convert crops back before rendering.
+        sx, sy = page.rect.width / 842, page.rect.height / 1191
+        mid = 421
+        def box(rect):
+            return (rect[0]/sx, rect[1]/sy, rect[2]/sx, rect[3]/sy)
         lines, figs = [], []
         for b in page.get_text('dict')['blocks']:
             if b['type'] == 1:
-                x0, y0, x1, y1 = b['bbox']
+                x0, y0, x1, y1 = box(b['bbox'])
                 if y1 > TOP and y0 < BOTTOM and y0 > 200:                      # 쪽 머리 로고 제외
                     figs.append({'x0': x0, 'y0': y0, 'x1': x1, 'y1': y1, 'c': 0 if x0 < mid else 1})
                 continue
@@ -37,16 +41,16 @@ def read_doc(doc):
                 s = ''.join(sp['text'] for sp in l['spans']).strip()
                 if not s:
                     continue
-                x0, y0, x1, y1 = l['bbox']
-                if y1 <= TOP or y0 >= BOTTOM or l['spans'][0]['size'] >= 18:   # 쪽 번호·제목·홀수형 배지
+                x0, y0, x1, y1 = box(l['bbox'])
+                if y1 <= TOP or y0 >= BOTTOM or (l['spans'][0]['size'] / sx) >= 18:   # 쪽 번호·제목·홀수형 배지
                     continue
-                lines.append({'x0': x0, 'y0': y0, 'x1': x1, 'y1': y1, 'size': l['spans'][0]['size'], 's': s, 'c': 0 if x0 < mid else 1})
+                lines.append({'x0': x0, 'y0': y0, 'x1': x1, 'y1': y1, 'size': (l['spans'][0]['size'] / sx), 's': s, 'c': 0 if x0 < mid else 1})
         for dr in page.get_drawings():                       # 표·상자 테두리(듣기 10번 표 등)
-            r = dr['rect']
-            if r.width > 30 and r.height > 10 and r.y0 > 200 and r.y0 < BOTTOM and r.width < page.rect.width * 0.6:
+            r = pymupdf.Rect(box(dr['rect']))
+            if r.width > 30 and r.height > 10 and r.y0 > 200 and r.y0 < BOTTOM and r.width < 842 * 0.6:
                 figs.append({'x0': r.x0, 'y0': r.y0, 'x1': r.x1, 'y1': r.y1, 'c': 0 if r.x0 < mid else 1})
         lines.sort(key=lambda l: (l['c'], l['y0'], l['x0']))
-        pages.append({'no': pn, 'mid': mid, 'lines': lines, 'figs': figs, 'width': page.rect.width})
+        pages.append({'no': pn, 'mid': mid, 'lines': lines, 'figs': figs, 'width': 842, 'sx': sx, 'sy': sy})
     return pages
 
 
@@ -145,18 +149,27 @@ def extract_english(pdf, lo=1, hi=99):
             owner['sourceRegions'].append({'page': p, 'column': c, 'rect': [x, top, X, bottom]})
             if 'no' in owner and any('[3점]' in l['s'] for l in content):
                 owner['pts'] = 3
-    selected = [s for s in sets if s['from'] >= lo and s['to'] <= hi]
+    selected = []
+    for s in sets:
+        qs = [q for q in s['qs'] if lo <= q['no'] <= hi]
+        if qs:
+            selected.append({**s, 'qs': qs})
     if not selected:
         raise ValueError('선택한 범위에 문항이 없습니다.')
     for s in selected:
         for owner in [s] + s['qs']:
             for r in owner['sourceRegions']:
+                pg = pages[r['page'] - 1]
+                r['rect'] = [v * (pg['sx'] if i % 2 == 0 else pg['sy']) for i, v in enumerate(r['rect'])]
                 blob = doc[r['page'] - 1].get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5), clip=pymupdf.Rect(r['rect'])).tobytes('png')
                 r['image'] = 'data:image/png;base64,' + base64.b64encode(blob).decode()
         for q in s['qs']:
             if not q['sourceRegions']:
                 raise ValueError('문항 영역 누락: ' + str(q['no']))
-    return {'sets': selected, 'sourceHash': hashlib.sha256(pdf).hexdigest(),
+    nums = sorted(q['no'] for s in selected for q in s['qs'])
+    missing = sorted(set(range(max(lo, nums[0]), min(hi, nums[-1]) + 1)) - set(nums))
+    warnings = ['문항 번호 누락 확인 필요: ' + ', '.join(map(str, missing))] if missing else []
+    return {'warnings': warnings, 'sets': selected, 'sourceHash': hashlib.sha256(pdf).hexdigest(),
             'stats': {'pages': len(doc), 'used_pages': last_page, 'qs': sum(len(s['qs']) for s in selected)}, 'draft': True, 'subject': 'english'}
 
 
