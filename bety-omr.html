@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 베티 OMR [v2.1-prep]</title>
+<title>BMAPS · 베티 OMR [v2.2-diag]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <style>
@@ -223,6 +223,9 @@
 /* 필기 층·도구 */
 .ink{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
 .pg-img.inking,.zoom-body.inking,.pg-pass-scroll.inking,.pg-img.pen-near,.zoom-body.pen-near,.pg-pass-scroll.pen-near{touch-action:none}
+.ink-dot{position:fixed;left:0;top:0;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;border:2px solid #0ea5e9;background:rgba(14,165,233,.15);pointer-events:none;z-index:9999;display:none}
+.ink-dot::before,.ink-dot::after{content:"";position:absolute;background:#0ea5e9}.ink-dot::before{left:50%;top:-8px;width:1.5px;height:34px;margin-left:-.75px}.ink-dot::after{top:50%;left:-8px;height:1.5px;width:34px;margin-top:-.75px}
+.zt-diag{color:#fde68a;font-size:11px;font-weight:700;white-space:nowrap;max-width:46vw;overflow:hidden;text-overflow:ellipsis}.zt-diag.bad{color:#fca5a5}
 .ink-bar{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:7px 10px;background:#f8fafc;border-top:1px solid #e2e8f0}
 .ik-t{border:1.5px solid #cbd5e1;background:#fff;border-radius:8px;padding:6px 9px;font-size:12px;font-weight:800;color:#334155;line-height:1}
 .ik-t.on{background:#1e3a5f;border-color:#1e3a5f;color:#fff}
@@ -283,7 +286,7 @@
 <body>
 <div class="bo-top">
   <span class="bo-title">📝 베티 OMR</span>
-  <span class="bo-ver" id="bo-ver">v2.1-prep</span>
+  <span class="bo-ver" id="bo-ver">v2.2-diag</span>
   <span class="bo-who" id="bo-who"></span>
   <button class="bo-back" onclick="location.href='index.html'">← BMAPS</button>
 </div>
@@ -463,11 +466,13 @@
 </div>
 
 <!-- 문항 확대 -->
+<div class="ink-dot" id="ink-dot"></div>
 <div class="zoom-ov" id="bo-zoom">
   <div class="zoom-top">
     <button onclick="boZoomClose()">✕</button>
     <span class="zt-no" id="zm-no">-</span>
     <span class="zt-ink"><button onclick="boInkTool('pen')" id="zk-pen" class="on">✏️</button><button onclick="boInkTool('eraser')" id="zk-eraser">◻️</button><button onclick="boInkUndo()">↶</button></span>
+    <span class="zt-diag" id="zm-diag"></span>
     <span class="zt-lv" id="zm-lv">100%</span>
     <button onclick="boZoomFit()">맞춤</button>
     <button onclick="boZoomStep(-1)">−</button>
@@ -534,7 +539,7 @@ const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const { createClient } = supabase;
 const db = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-window.BETY_OMR_VERSION = 'v2.1-prep';
+window.BETY_OMR_VERSION = 'v2.2-diag';
 console.log('BETY-OMR build:', window.BETY_OMR_VERSION);
 
 var _bo = { user:null, rounds:[], date:'', exam:null, questions:[], answers:{},
@@ -1269,7 +1274,7 @@ function boInkAttach(box, cvs, img, keyFn, inner){
     _ink.lastKey = key; _ink.penAt = Date.now();
     box.classList.add('inking');
     e.preventDefault(); try { box.setPointerCapture(e.pointerId); } catch(x){}
-    var p = pos(e);
+    var p = pos(e); boInkDot(e.clientX, e.clientY, true); _ink.coalMax = 0;
     /* 굵기: 지금 배율이 아니라 '맞춤(원래 크기)' 화면 폭 기준 → 확대해서 써도 축소하면 같은 굵기 */
     var baseW = _ink.baseW[key] || (cvs.getBoundingClientRect().width || 1), sc = (cvs.width || 1) / baseW;
     _ink.cur = { key:key, tool:_ink.tool, color:_ink.color, w:_ink.width * sc * (_ink.tool === 'eraser' ? 4 : 1), pts:[[p.x, p.y]], id:e.pointerId };
@@ -1280,7 +1285,8 @@ function boInkAttach(box, cvs, img, keyFn, inner){
     var c = _ink.cur; if(!c || c.id !== e.pointerId) return;
     e.preventDefault();
     var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e]; if(!evs.length) evs = [e];
-    evs.forEach(function(ev){ var p = pos(ev); c.pts.push([p.x, p.y]); });
+    evs.forEach(function(ev){ var p = pos(ev); c.pts.push([p.x, p.y]); var dd = Math.max(Math.abs(ev.clientX - e.clientX), Math.abs(ev.clientY - e.clientY)); if(dd > (_ink.coalMax || 0)) _ink.coalMax = dd; });
+    boInkDot(e.clientX, e.clientY, false);
     boInkDrawStroke(cvs, c, false);
   }, { passive:false });
   function end(e){
@@ -1343,13 +1349,25 @@ function boInkSync(v){
 function boInkSyncAll(){ _ink.views.forEach(boInkSync); }
 /* 진단: 획을 그린 직후 canvas 상자와 이미지 상자가 어긋나 있으면 도구 줄에 수치를 보여 준다(실기기 원인 추적용) */
 function boInkDiag(v){
-  var hint = document.querySelector('.ik-hint'); if(!hint || !v) return;
+  if(!v) return;
+  var inZoom = (v === _ink.views[1]);
+  var hint = inZoom ? document.getElementById('zm-diag') : document.querySelector('.ik-hint'); if(!hint) return;
   var a = v.cvs.getBoundingClientRect(), b = (v.inner || v.img).getBoundingClientRect();
   var dx = Math.round(a.left - b.left), dy = Math.round(a.top - b.top), dw = Math.round(a.width - b.width), dh = Math.round(a.height - b.height);
-  var vs = window.visualViewport ? +window.visualViewport.scale.toFixed(2) : 1;
-  var bad = Math.abs(dx) > 2 || Math.abs(dy) > 2 || Math.abs(dw) > 2 || Math.abs(dh) > 2 || Math.abs(vs - 1) > 0.02;
+  var vv = window.visualViewport, vs = vv ? +vv.scale.toFixed(2) : 1, vo = vv ? (Math.round(vv.offsetLeft) + ',' + Math.round(vv.offsetTop)) : '-';
+  var sc = Math.round(window.scrollY || 0), bs = inZoom ? Math.round(v.box.scrollTop || 0) : 0, co = Math.round(_ink.coalMax || 0);
+  var bad = Math.abs(dx) > 2 || Math.abs(dy) > 2 || Math.abs(dw) > 2 || Math.abs(dh) > 2 || Math.abs(vs - 1) > 0.02 || sc > 2 || bs > 2 || co > 3;
+  var txt = 'Δ(' + dx + ',' + dy + ') 크기Δ(' + dw + ',' + dh + ') 배율 ' + vs + ' 뷰포트(' + vo + ') 스크롤 ' + sc + '/' + bs + ' 묶음 ' + co;
+  if(inZoom){ hint.textContent = txt; hint.classList.toggle('bad', bad); return; }
   hint.style.color = bad ? '#dc2626' : '';
-  hint.textContent = bad ? ('⚠ 필기층 어긋남 Δ(' + dx + ',' + dy + ') 크기Δ(' + dw + ',' + dh + ') 페이지배율 ' + vs + ' · 이 문구를 알려 주세요') : '펜으로 쓰고 손가락으로 넘기세요 · 두 손가락으로 벌리면 확대, 두 번 두드리면 되돌아감';
+  hint.textContent = bad ? ('⚠ 필기층 어긋남 ' + txt + ' · 이 문구를 알려 주세요') : '펜으로 쓰고 손가락으로 넘기세요 · 두 손가락으로 벌리면 확대, 두 번 두드리면 되돌아감';
+}
+/* 진단: 브라우저가 받은 펜 원시 좌표에 십자를 띄운다(펜 끝과 십자가 어긋나면 기기 좌표 문제, 십자와 획이 어긋나면 계산 문제). 펜을 뗀 뒤 1초 후 사라짐 */
+function boInkDot(x, y, start){
+  var d = document.getElementById('ink-dot'); if(!d) return;
+  d.style.transform = 'translate(' + x + 'px,' + y + 'px)'; d.style.display = 'block';
+  if(_ink.dotTimer) clearTimeout(_ink.dotTimer);
+  _ink.dotTimer = setTimeout(function(){ d.style.display = 'none'; }, 1000);
 }
 function boInkTool(t){
   _ink.tool = t;
