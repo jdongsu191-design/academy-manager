@@ -34895,7 +34895,8 @@ function krSummaryJson(R){
            '지난회차대비': R.delta ? (R.delta.v + R.delta.unit) : '첫 응시',
            '최근5회득점률': R.trend.map(function(t){ return t.pct; }), '영역별': areas,
            '득점률이 가장 낮은 영역': R.lowArea, '득점률이 가장 낮은 지문': R.lowSet ? { '범위': R.lowSet.range, '영역': R.lowSet.area, '득점률': Math.round(R.lowSet.got / R.lowSet.tot * 100), '오답개수': R.lowSet.wrong } : null,
-           '오답 2개 이상 지문': R.multi.map(function(s){ return s.area + ' ' + s.range; }),
+           '오답 2개 이상 지문': R.multi.slice().sort(function(a, b){ return a.got / a.tot - b.got / b.tot; }).slice(0, 3).map(function(s){ return s.area + ' ' + s.range; }),
+           '오답 2개 이상 지문 그 밖의 개수': Math.max(0, R.multi.length - 3),
            '3점문항오답수': R.kp.t3 - R.kp.c3, '3점문항으로잃은점수': (R.kp.t3 - R.kp.c3) * 3, '잃은점수': R.lost };
 }
 function krPrompt(R){
@@ -34903,7 +34904,7 @@ function krPrompt(R){
     + '- 객관적 사실 분석만 씁니다. 칭찬·격려·평가·감상(예: \'꾸준히\', \'아주 좋습니다\', \'아쉽습니다\', \'우수한\', \'노력\', \'안정적\')은 한 마디도 넣지 않습니다.\n'
     + '- 경어체(~입니다/~했습니다), 공백 포함 230~260자, 딱 4문장, 한 문단, 줄바꿈 없음. 문항 번호 나열은 하지 않습니다(개수만).\n'
     + '- 1문장(45자 안팎): 점수·득점률과 지난 회차 대비 변화(첫 응시면 변화 언급 없이). 2문장(70자 안팎): 최근 5회 평균과 견줘 가장 낮은 영역, 득점률이 가장 낮은 지문(범위·득점률·오답 개수). 3문장(40자 안팎): 3점 문항 오답 개수와 잃은 점수. '
-    + '4문장(90자 안팎, 보완 방법): 복습 대상 범위(오답 2개 이상 지문)를 다시 풀며 오답의 정답 근거를 지문에서 확인하고, 3점 문항을 재풀이해 다음 회차에서 해당 영역 득점률을 점검한다는 내용을 사실형으로.\n'
+    + '4문장(90자 안팎, 보완 방법): 복습 대상 범위(오답 2개 이상 지문, 최대 3개만 적고 그 밖의 개수가 있으면 「외 N개 지문」으로)를 다시 풀며 오답의 정답 근거를 지문에서 확인하고, 3점 문항을 재풀이해 다음 회차에서 해당 영역 득점률을 점검한다는 내용을 사실형으로.\n'
     + '- 숫자와 범위는 JSON에 있는 것만 쓰고, 문항의 내용·소재·유형(추론·사실·비판·어휘 등)은 알 수 없으므로 언급하지 않습니다.\n'
     + '- JSON 의 항목 이름을 문장에 그대로 옮기지 말고 자연스러운 말로 풀어 씁니다(\'내 평균\'이 아니라 \'최근 5회 평균\').\n'
     + '- 학생 이름, 선생님 1인칭(\'~하겠습니다\')은 쓰지 않습니다. 처방은 \'~점검이 필요합니다\' 같은 사실형으로만.\n'
@@ -34932,7 +34933,7 @@ async function krComment(R){
       var c = txt ? (JSON.parse(txt).comment || '') : '';
       c = String(c).replace(/\s+/g, ' ').trim(); last = c;
       var bad = KR_BAN.some(function(w){ return c.indexOf(w) >= 0; });
-      if (c.length >= 200 && c.length <= 300 && !bad) return { text: c, src: 'ai' };
+      if (c.length >= 200 && c.length <= 320 && !bad) return { text: c, src: 'ai' };
     } catch(e){ console.warn('[국어 리포트 Gemini]', e); }
   }
   return { text: krFallbackComment(R), src: 'rule' };
@@ -34986,7 +34987,8 @@ function krRenderHtml(R){
   var areaKeys = ['독서', '문학', '화법과 작문', '언어와 매체'].filter(function(a){ return cur.areas[a] && cur.areas[a].tot; }).concat(Object.keys(cur.areas).filter(function(a){ return ['독서', '문학', '화법과 작문', '언어와 매체'].indexOf(a) < 0 && cur.areas[a].tot; }));
   var bars = areaKeys.map(function(a){ var x = cur.areas[a], p = pctOf(x), avg = R.areaAvg[a]; return '<div class="bar"><div class="n">' + e(krShort(a)) + '</div><div class="tr"><div class="tk"><i style="width:' + p + '%;background:#10b981"></i></div><div class="tk"><i style="width:' + (avg != null ? avg : 0) + '%;background:#cbd5e1"></i></div></div><div class="v"><b style="color:#065f46;font-size:18px">' + p + '%</b> (' + x.got + '/' + x.tot + ')<br>' + (avg != null ? ('최근 5회 평균 ' + avg + '%') : '이전 기록 없음') + '</div></div>'; }).join('');
   var kpis = '<div class="kpis"><div><div class="k">2점 문항</div><div class="n">' + R.kp.c2 + ' / ' + R.kp.t2 + ' <small>정답</small></div></div><div><div class="k">3점 문항</div><div class="n">' + R.kp.c3 + ' / ' + R.kp.t3 + ' <small>정답</small></div></div><div><div class="k">지난 회차 대비</div><div class="n" style="color:' + (R.delta && R.delta.v < 0 ? '#dc2626' : '#065f46') + '">' + (R.delta ? ((R.delta.v > 0 ? '▲ ' : R.delta.v < 0 ? '▼ ' : '') + Math.abs(R.delta.v) + R.delta.unit) : '첫 응시') + '</div></div></div>';
-  var lost = R.wrong.length ? ('<div class="lost">' + R.wrong.map(function(q){ return '<div><div class="q">' + q.no + '번<small>' + q.pts + '점</small></div><div class="d">' + e(krShort(q.set.area)) + ' ' + e(q.set.range) + '</div></div>'; }).join('') + '</div>') : '<div style="padding:18px;text-align:center;color:#047857;font-size:18px;font-weight:700">오답 없음 · 전 문항 정답</div>';
+  var KR_LOST_MAX = 12, more = Math.max(0, R.wrong.length - KR_LOST_MAX);
+  var lost = R.wrong.length ? ('<div class="lost">' + R.wrong.slice(0, KR_LOST_MAX).map(function(q){ return '<div><div class="q">' + q.no + '번<small>' + q.pts + '점</small></div><div class="d">' + e(krShort(q.set.area)) + ' ' + e(q.set.range) + '</div></div>'; }).join('') + '</div>' + (more ? ('<div style="margin-top:8px;font-size:16px;color:#991b1b;text-align:right">외 ' + more + '문항 오답 (' + R.wrong.slice(KR_LOST_MAX).map(function(q){ return q.no; }).join(', ') + '번)</div>') : '')) : '<div style="padding:18px;text-align:center;color:#047857;font-size:18px;font-weight:700">오답 없음 · 전 문항 정답</div>';
   var sum = R.wrong.length ? ('<div class="sum">잃은 점수 <b style="color:#dc2626">' + R.lost + '점</b>' + (R.worstArea ? (' 중 <b>' + R.lostBy[R.worstArea] + '점이 ' + e(R.worstArea) + '</b>') : '') + (n3 ? (' · 3점 문항 ' + n3 + '개에서 ' + (n3 * 3) + '점') : '') + '</div>') : '';
   return '<div class="kr-sheet"><div class="topbar"></div><div class="wrap">'
     + '<div class="head"><div class="brand"><div class="en">KOREAN</div><div class="ko">국어<br>리포트</div><div class="ac">BESTIAN MATH ACADEMY</div></div>'
