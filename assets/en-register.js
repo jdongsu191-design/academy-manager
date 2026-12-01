@@ -9,7 +9,7 @@
    ═══════════════════════════════════════════════════════════════════ */
 (function(){
 'use strict';
-var EA = { BUCKET:'bety-exam', DIR:'en-published', GAP:10 };
+var EA = { BUCKET:'bety-exam', DIR:'ko-published', GAP:10 };   /* ⚠ ko_exam_save_body 가 'ko-published/<시험지id>/N.png' 경로만 받는다(SQL 검사). 시험지 id 로 나뉘니 영어도 같은 폴더 */
 var _ea = { date:'', sessions:[], exams:[], exam:null, sets:[], keys:{}, tab:'p',
             answerRows:[], rows:[], draftSets:null, busy:false };
 window._ea = _ea;
