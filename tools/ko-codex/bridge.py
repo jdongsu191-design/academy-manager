@@ -27,7 +27,7 @@ class ExclusiveServer(ThreadingHTTPServer):
 def run_server(origin, root, codex, port=8765):
     # A main checkout may install just the exam worker, without preview-only parsers.
     here = Path(__file__).parent
-    kinds = [name for name, module in [('korean','pipeline.py'), ('naje','naje_pipeline.py'), ('exam','exam_pipeline.py'), ('source','source_pipeline.py')]
+    kinds = [name for name, module in [('korean','pipeline.py'), ('english','english_pipeline.py'), ('naje','naje_pipeline.py'), ('exam','exam_pipeline.py'), ('source','source_pipeline.py')]
              if (here/module).exists()]
     capabilities = kinds + (['exam-hwp'] if 'exam' in kinds and (here/'hwp_convert.py').exists() else [])
     parts = urlsplit(origin)
@@ -58,6 +58,11 @@ def run_server(origin, root, codex, port=8765):
             elif kind == 'exam':
                 from exam_pipeline import extract_exam
                 result = extract_exam(pdf,folder,codex,progress)
+            elif kind == 'english':
+                from english_pipeline import extract_english
+                from pipeline import review
+                result = extract_english(pdf,lo,hi)
+                result = review(result,pdf,folder,codex,progress,subject='영어')
             elif kind == 'naje':
                 from naje_pipeline import extract_naje
                 result = extract_naje(pdf,folder,codex,progress)
@@ -150,11 +155,15 @@ def run_server(origin, root, codex, port=8765):
 
         def do_POST(self):
             if not self.trusted():return
-            if self.path=='/answers':
-                if 'korean' not in kinds:
+            if self.path.split('?')[0]=='/answers':
+                english = 'subject=english' in self.path
+                if (english and 'english' not in kinds) or (not english and 'korean' not in kinds):
                     self.send(404,{'error':'이 처리기에는 국어 정답 분석이 설치되지 않았습니다.'});return
                 try:
-                    from answers import parse_answers
+                    if english:
+                        from english_pipeline import parse_answers_english as parse_answers
+                    else:
+                        from answers import parse_answers
                     n=int(self.headers.get('Content-Length','0'))
                     if not 1<=n<=10*1024*1024 or self.headers.get('Content-Type')!='application/pdf':raise ValueError('10MB 이하 정답 PDF를 사용하세요.')
                     self.connection.settimeout(30)
