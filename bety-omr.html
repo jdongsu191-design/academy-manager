@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 베티 OMR [v2.2.1-diag]</title>
+<title>BMAPS · 베티 OMR [v2.3-subtab]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <style>
@@ -48,6 +48,10 @@
   .rd-tabs button { flex: 1; border: none; background: transparent; color: #64748b;
                     font-size: 14px; font-weight: 800; padding: 10px; border-radius: 9px; }
   .rd-tabs button.on { background: #fff; color: #0369a1; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+  .rd-tabs.subj { background: #e2e8f0; }
+  .rd-tabs.subj button { font-size: 15px; padding: 12px 8px; }
+  .rd-tabs.subj button.on { background: #0369a1; color: #fff; }
+  .rd-tabs.subj button#rd-subj-korean.on { background: #15803d; }
   .rd-sel { width: 100%; padding: 13px 12px; font-size: 16px; font-weight: 800; color: #0f172a;
             border: 2px solid #cbd5e1; border-radius: 12px; background: #fff; outline: none; }
   .rd-sel:focus { border-color: #0369a1; }
@@ -284,7 +288,7 @@
 <body>
 <div class="bo-top">
   <span class="bo-title">📝 베티 OMR</span>
-  <span class="bo-ver" id="bo-ver">v2.2.1-diag</span>
+  <span class="bo-ver" id="bo-ver">v2.3-subtab</span>
   <span class="bo-who" id="bo-who"></span>
   <button class="bo-back" onclick="location.href='index.html'">← BMAPS</button>
 </div>
@@ -295,6 +299,10 @@
   <div id="view-home">
     <div class="card">
       <div style="font-size:15px;font-weight:800;margin-bottom:8px">응시 회차</div>
+      <div class="rd-tabs subj" id="rd-subj" style="display:none">
+        <button id="rd-subj-bety" class="on" onclick="boSubjTab('bety')">📐 베티모의고사</button>
+        <button id="rd-subj-korean" onclick="boSubjTab('korean')">📖 국어</button>
+      </div>
       <div class="rd-tabs" id="rd-tabs" style="display:none">
         <button id="rd-tab-todo" class="on" onclick="boRoundTab('todo')">미응시</button>
         <button id="rd-tab-done" onclick="boRoundTab('done')">응시완료</button>
@@ -536,7 +544,7 @@ const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const { createClient } = supabase;
 const db = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-window.BETY_OMR_VERSION = 'v2.2.1-diag';
+window.BETY_OMR_VERSION = 'v2.3-subtab';
 console.log('BETY-OMR build:', window.BETY_OMR_VERSION);
 
 var _bo = { user:null, rounds:[], date:'', exam:null, questions:[], answers:{},
@@ -643,13 +651,21 @@ function boExamLabel(e){
 function boRoundLabel(rd){
   var ko = (rd.subject === 'korean');
   var no = ko ? rd.round_no : (_bo.roundNo || {})[rd.session_date];
-  var base = (ko ? '📖 국어 ' : '📐 베티 ') + (no != null ? ((typeof no === 'number' ? no + '회차' : no) + ' · ') : '') + rd.session_date;
+  var base = (no != null ? ((typeof no === 'number' ? no + '회차' : no) + ' · ') : '') + rd.session_date;   /* 과목은 위 탭이 말해 준다 */
   var c = boCandidates(rd);
   if(c.mode === 'done') base += ' — ' + c.exam.score + '점';
   return base;
 }
 
-/* ── 미응시/응시완료 탭 ─────────────────────────────────── */
+/* ── 과목 탭(베티모의고사/국어) → 미응시/응시완료 탭 → 회차 드롭다운 ── */
+function boSubjOf(rd){ return (rd && rd.subject === 'korean') ? 'korean' : 'bety'; }
+function boSubjTab(t){
+  _bo.subjTab = t;
+  /* 과목을 바꾸면 그 과목에 미응시가 있으면 미응시, 없으면 응시완료 탭으로 */
+  var mine = _bo.rounds.filter(function(rd){ return boSubjOf(rd) === t; });
+  _bo.roundTab = mine.some(function(rd){ return boCandidates(rd).mode !== 'done'; }) ? 'todo' : 'done';
+  boRenderRoundSel();
+}
 function boRoundTab(t){
   _bo.roundTab = t;
   boRenderRoundSel();
@@ -657,33 +673,38 @@ function boRoundTab(t){
 function boRenderRoundSel(){
   var sel = document.getElementById('rd-sel');
   var det = document.getElementById('rd-detail');
+  if(!_bo.subjTab) _bo.subjTab = 'bety';
+  var cnt = { bety:0, korean:0 };
+  _bo.rounds.forEach(function(rd){ cnt[boSubjOf(rd)]++; });
+  ['bety','korean'].forEach(function(k){
+    var b = document.getElementById('rd-subj-' + k);
+    if(b){ b.classList.toggle('on', k === _bo.subjTab); b.textContent = (k === 'korean' ? '📖 국어' : '📐 베티모의고사') + ' (' + cnt[k] + ')'; }
+  });
   ['todo','done'].forEach(function(k){
     var b = document.getElementById('rd-tab-' + k);
     if(b) b.classList.toggle('on', k === _bo.roundTab);
   });
-  var nTodo = 0;
+  var nTodo = 0, nAll = 0;
   var idxs = [];
   _bo.rounds.forEach(function(rd, i){
+    if(boSubjOf(rd) !== _bo.subjTab) return;              /* 고른 과목만 */
+    nAll++;
     var done = boCandidates(rd).mode === 'done';
     if(!done) nTodo++;
     if((_bo.roundTab === 'done') === done) idxs.push(i);
   });
   document.getElementById('rd-tab-todo').textContent = '미응시 (' + nTodo + ')';
-  document.getElementById('rd-tab-done').textContent = '응시완료 (' + (_bo.rounds.length - nTodo) + ')';
+  document.getElementById('rd-tab-done').textContent = '응시완료 (' + (nAll - nTodo) + ')';
+  var subjName = _bo.subjTab === 'korean' ? '국어' : '베티모의고사';
   if(!idxs.length){
     sel.style.display = 'none';
-    det.innerHTML = '<div class="empty">' + (_bo.roundTab === 'todo'
-      ? '미응시 회차가 없습니다 🎉' : '아직 응시 완료한 회차가 없습니다') + '</div>';
+    det.innerHTML = '<div class="empty">' + (!nAll
+      ? ('아직 응시할 수 있는 ' + subjName + ' 회차가 없습니다')
+      : (_bo.roundTab === 'todo' ? ('미응시 ' + subjName + ' 회차가 없습니다 🎉') : ('아직 응시 완료한 ' + subjName + ' 회차가 없습니다'))) + '</div>';
     return;
   }
-  /* 과목별로 묶는다 — 베티모의고사 / 국어 가 한 목록에 섞여 구분이 안 가던 것 */
-  var byS = idxs.filter(function(i){ return _bo.rounds[i].subject !== 'korean'; });
-  var koS = idxs.filter(function(i){ return _bo.rounds[i].subject === 'korean'; });
   var opt = function(i){ return '<option value="'+i+'">' + boEsc(boRoundLabel(_bo.rounds[i])) + '</option>'; };
-  sel.innerHTML = (byS.length && koS.length)
-    ? '<optgroup label="📐 베티모의고사 (' + byS.length + ')">' + byS.map(opt).join('') + '</optgroup>'
-      + '<optgroup label="📖 국어 (' + koS.length + ')">' + koS.map(opt).join('') + '</optgroup>'
-    : idxs.map(opt).join('');
+  sel.innerHTML = idxs.map(opt).join('');
   sel.style.display = '';
   sel.value = String(idxs[0]);
   boRoundDetail();
@@ -695,6 +716,7 @@ async function boLoadRounds(){
   det.innerHTML = '<div class="empty">불러오는 중...</div>';
   sel.style.display = 'none';
   document.getElementById('rd-tabs').style.display = 'none';
+  document.getElementById('rd-subj').style.display = 'none';
   try {
     var r = await db.rpc('bety_omr_list_for_student', { p_student_id: _bo.user.id });
     if(r.error) throw r.error;
@@ -736,11 +758,13 @@ async function boLoadRounds(){
         });
       } catch(e){ /* 회차번호 없으면 날짜만 표시 */ }
     }
-    // 미응시가 있으면 미응시 탭, 전부 응시했으면 응시완료 탭이 기본
-    var hasTodo = _bo.rounds.some(function(rd){ return boCandidates(rd).mode !== 'done'; });
-    _bo.roundTab = hasTodo ? 'todo' : 'done';
+    // 과목 탭: 전에 보던 과목을 유지하되, 처음이면 미응시가 있는 과목(베티 우선), 둘 다 없으면 회차가 있는 과목
+    var todoOf = function(k){ return _bo.rounds.some(function(rd){ return boSubjOf(rd) === k && boCandidates(rd).mode !== 'done'; }); };
+    var hasOf  = function(k){ return _bo.rounds.some(function(rd){ return boSubjOf(rd) === k; }); };
+    if(!_bo.subjTab || !hasOf(_bo.subjTab)) _bo.subjTab = todoOf('bety') ? 'bety' : todoOf('korean') ? 'korean' : hasOf('bety') ? 'bety' : 'korean';
+    document.getElementById('rd-subj').style.display = 'flex';
     document.getElementById('rd-tabs').style.display = 'flex';
-    boRenderRoundSel();
+    boSubjTab(_bo.subjTab);   /* 미응시가 있으면 미응시 탭, 전부 응시했으면 응시완료 탭 */
   } catch(e){
     det.innerHTML = '<div class="empty" style="color:#dc2626">불러오기 실패: ' + boEsc(e.message||e) + '</div>';
   }
