@@ -113,7 +113,7 @@ window.eaOpenExamModal = function(exam){
   $('ea-ex-title').textContent = exam ? '시험지 정보 수정' : '영어 시험지 추가';
   $('ea-ex-slevel').value   = exam ? (exam.school_level || '') : 'high';
   $('ea-ex-grade').value    = exam ? (exam.grade==null ? '' : String(exam.grade)) : '';
-  $('ea-ex-tmin').value     = exam ? exam.duration_min : 80;
+  $('ea-ex-tmin').value     = exam ? exam.duration_min : 45;   /* 영어 기본 45분(사용자 결정) */
   $('ea-ex-name').value     = exam ? (exam.title || '') : '';
   $('ea-ex-pub').value      = exam && exam.published ? 'true' : 'false';
   _ea.editing = exam ? exam.id : null;
