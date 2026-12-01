@@ -118,19 +118,19 @@
   function regionHtml(regions) {
     return (regions || []).map(function (r) {
       if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(r.image || '')) throw new Error('원본 이미지 형식 오류');
-      return '<div class="eo-fig"><img style="width:100%" src="' + r.image + '" alt="원본 영역"><div class="cap">원본 ' + Number(r.page) + '쪽</div></div>';
+      return '<div class="ko-fig"><img style="width:100%" src="' + r.image + '" alt="원본 영역"><div class="cap">원본 ' + Number(r.page) + '쪽</div></div>';
     }).join('');
   }
   eoRender = function () {
     if (!draft || _eo.sets !== draft.sets) return originalRender();
     var reviews = draft.codexReview || [], issues = (draft.warnings || []).concat([].concat.apply([], reviews.map(function (r) { return r.issues || []; })));
-    $('eo-result').innerHTML = '<div class="eo-warn"><b>Codex 검토가 포함된 분석 초안 · 실제 배포 상태는 시험 목록에서 확인하세요.</b><br>'
+    $('eo-result').innerHTML = '<div class="ko-warn"><b>Codex 검토가 포함된 분석 초안 · 실제 배포 상태는 시험 목록에서 확인하세요.</b><br>'
       + reviews.map(function (r) { return eoEsc(r.pages.join(', ') + '쪽: ' + r.summary); }).join('<br>')
       + (issues.length ? '<br><b>확인 필요</b><br>' + issues.map(eoEsc).join('<br>') : '<br>자동 검토에서 보고된 문제 없음 · 등록 전 원본을 확인하세요.')
       + '<br><button class="btn" onclick="eoCodexDownload()">등록 초안 내려받기</button></div>'
       + draft.sets.map(function (s) {
-        return '<div class="eo-set' + (!s.sourceRegions.length ? ' solo' : '') + '"><div class="eo-set-h"><span class="tag">' + eoEsc(s.range) + '번</span><span>' + eoEsc(s.area) + '</span></div><div class="eo-cols"><div class="eo-body">' + regionHtml(s.sourceRegions) + '</div><div class="eo-qs">'
-          + s.qs.map(function (q) { return '<div class="eo-q">' + regionHtml(q.sourceRegions) + '</div>'; }).join('') + '</div></div></div>';
+        return '<div class="ko-set' + (!s.sourceRegions.length ? ' solo' : '') + '"><div class="ko-set-h"><span class="tag">' + eoEsc(s.range) + '번</span><span>' + eoEsc(s.area) + '</span></div><div class="ko-cols"><div class="ko-body">' + regionHtml(s.sourceRegions) + '</div><div class="ko-qs">'
+          + s.qs.map(function (q) { return '<div class="ko-q">' + regionHtml(q.sourceRegions) + '</div>'; }).join('') + '</div></div></div>';
       }).join('');
   };
   eoReset = function () { if (running || _eo.busy) return; draft = null; originalReset(); if(window.eoClearAnswerFile)eoClearAnswerFile(); if(window.eoInvalidateAnswers)eoInvalidateAnswers(); };

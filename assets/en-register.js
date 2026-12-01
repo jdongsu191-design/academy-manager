@@ -284,12 +284,12 @@ window.eaShowSaved = function(){
   if(!_ea.sets.length){ box.innerHTML = '<div class="empty">저장된 문항이 없습니다. PDF 를 분석해 적용하세요.</div>'; return; }
   var bust = '?v=' + Date.now();
   box.innerHTML = _ea.sets.map(function(s){
-    return '<div class="eo-set"><div class="eo-set-h"><span class="tag">' + esc(s.range) + '번</span><span class="area">' + esc(s.area) + '</span></div>'
-      + '<div class="eo-cols' + (s.passage ? '' : ' solo') + '">'
-      + '<div class="eo-body">' + (s.passage ? '<img src="' + imgUrl(s.passage) + bust + '" style="width:100%;border:1px solid #e2e8f0">' : '') + '</div>'
-      + '<div class="eo-qs">' + s.questions.map(function(q){
+    return '<div class="ko-set' + (s.passage ? '' : ' solo') + '"><div class="ko-set-h"><span class="tag">' + esc(s.range) + '번</span><span class="area">' + esc(s.area) + '</span></div>'   /* 영어: 지문 없는 문항은 한 칸 */
+      + '<div class="ko-cols' + (s.passage ? '' : ' solo') + '">'
+      + '<div class="ko-body">' + (s.passage ? '<img src="' + imgUrl(s.passage) + bust + '" style="width:100%;border:1px solid #e2e8f0">' : '') + '</div>'
+      + '<div class="ko-qs">' + s.questions.map(function(q){
           var k = _ea.keys[q.no] || {};
-          return '<div class="eo-q"><div class="eo-stem"><span class="no">' + q.no + '번</span><span class="pts">' + q.points + '점</span>'
+          return '<div class="ko-q"><div class="ko-stem"><span class="no">' + q.no + '번</span><span class="pts">' + q.points + '점</span>'
             + (k.answer ? ' <span class="hint">정답 ' + '①②③④⑤'[k.answer-1] + '</span>' : '') + '</div>'
             + '<img src="' + imgUrl(q.image) + bust + '" style="width:100%;border:1px solid #e2e8f0;margin-top:6px"></div>'; }).join('')
       + '</div></div></div>';
