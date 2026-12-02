@@ -6212,6 +6212,8 @@ var DESK_PERMISSIONS = [
   {key:'consult_log',  label:'🗒️ 상담일지(멘토링)', group:'기타'},
   {key:'naje_report',  label:'🖼️ 고등 N제 일일 리포트', group:'기타'},
   {key:'middle_naje',  label:'✅ 중등 일일N제 체크', group:'기타'},
+  {key:'naje_plan',    label:'📘 중등 N제 계획', group:'기타'},
+  {key:'naje_plan_edit', label:'✎ 계획 편집 허용 (추가·수정·삭제·교재별 지정)', group:'기타', sub:'naje_plan'},
 ];
 
 // 권한 키 → 사이드바 메뉴 매핑 (btnId + 부모 아코디언 그룹)
@@ -6232,6 +6234,8 @@ var DESK_PERM_TO_MENUS = {
   'consult_log':   [{btnId:'amenu-consult-log',       parent:'amenu-reading-room-group'}],
   'naje_report':   [{btnId:'amenu-naje-daily',        parent:'amenu-naje-accordion'}],
   'middle_naje':   [{btnId:'amenu-middle-naje',       parent:'amenu-naje-accordion'}],
+  'naje_plan':     [{btnId:'amenu-naje-plan',         parent:'amenu-naje-accordion'}],
+  'naje_plan_edit': [],   /* 메뉴 없음 — naje_plan 화면 안의 편집 가능 여부만 */
 };
 
 // 권한 키 → 패널 tabId (탭 접근 차단용)
@@ -6250,6 +6254,8 @@ var DESK_PERM_TO_TABS = {
   'consult_log':   ['consult-log'],
   'naje_report':   ['admin-naje-daily'],
   'middle_naje':   ['admin-middle-naje'],
+  'naje_plan':     ['admin-naje-plan'],
+  'naje_plan_edit': [],
 };
 
 // 관리자 사이드바 전체 최상위 항목 (필터 시 비허용 항목 숨김용)
@@ -6271,6 +6277,14 @@ function getDeskPermKeys(user) {
 function getDeskPermLabel(key) {
   var p = DESK_PERMISSIONS.find(function(x){ return x.key === key; });
   return p ? p.label : key;
+}
+/* 데스크가 특정 권한 키를 가졌는지 — 하위 권한(sub)은 부모 권한도 켜져 있어야 유효 */
+function deskHasPerm(key) {
+  if (!currentUser || currentUser.role !== 'desk') return false;
+  var keys = getDeskPermKeys(currentUser);
+  if (keys.indexOf(key) === -1) return false;
+  var p = DESK_PERMISSIONS.find(function(x){ return x.key === key; });
+  return !(p && p.sub) || keys.indexOf(p.sub) !== -1;
 }
 
 // 데스크 사이드바 필터: 부여된 메뉴만 표시, 빈 아코디언 그룹 숨김
@@ -19476,8 +19490,16 @@ async function openDeskAccountModal(editId) {
   if (permBox) {
     var existPerms = getDeskPermKeys(existing || {});
     permBox.innerHTML = DESK_PERMISSIONS.map(function(p) {
+      var on = existPerms.indexOf(p.key) !== -1;
+      if (p.sub) {   /* 하위 권한 — 부모 바로 아래 들여쓰기, 부모가 꺼져 있으면 비활성 */
+        var parentOn = existPerms.indexOf(p.sub) !== -1;
+        return '<label style="display:flex;align-items:center;gap:8px;padding:5px 0 7px 26px;cursor:pointer;font-size:12px;color:#6b7280;border-bottom:1px solid #f1f5f9">'
+          + '<input type="checkbox" name="desk-perm" value="' + p.key + '" data-sub="' + p.sub + '"' + (on && parentOn ? ' checked' : '') + (parentOn ? '' : ' disabled') + ' style="accent-color:#f59e0b;width:13px;height:13px">'
+          + '↳ ' + p.label
+          + '</label>';
+      }
       return '<label style="display:flex;align-items:center;gap:8px;padding:7px 0;cursor:pointer;font-size:13px;border-bottom:1px solid #f1f5f9">'
-        + '<input type="checkbox" name="desk-perm" value="' + p.key + '"' + (existPerms.indexOf(p.key) !== -1 ? ' checked' : '') + ' style="accent-color:#f59e0b;width:14px;height:14px">'
+        + '<input type="checkbox" name="desk-perm" value="' + p.key + '"' + (on ? ' checked' : '') + ' style="accent-color:#f59e0b;width:14px;height:14px" onchange="deskPermParentChange(this)">'
         + p.label
         + '</label>';
     }).join('');
@@ -19486,6 +19508,13 @@ async function openDeskAccountModal(editId) {
   openModal('deskAccount');
 }
 
+/* 부모 권한을 끄면 그 하위 권한도 꺼지고 잠긴다 */
+function deskPermParentChange(cb) {
+  document.querySelectorAll('input[name="desk-perm"][data-sub="' + cb.value + '"]').forEach(function(sc){
+    sc.disabled = !cb.checked;
+    if (!cb.checked) sc.checked = false;
+  });
+}
 /* 기본 분원 select = 체크된 담당 분원만. 선택값은 유지하되 체크가 풀리면 비운다 */
 function deskDefaultBranchRefresh(keepId) {
   var sel = document.getElementById('inp-desk-default-branch'); if (!sel) return;
@@ -19514,6 +19543,7 @@ async function saveDeskAccount() {
   var selectedPerms = {};
   DESK_PERMISSIONS.forEach(function(p) { selectedPerms[p.key] = false; });
   document.querySelectorAll('input[name="desk-perm"]:checked').forEach(function(c){ selectedPerms[c.value] = true; });
+  DESK_PERMISSIONS.forEach(function(p){ if (p.sub && !selectedPerms[p.sub]) selectedPerms[p.key] = false; });   /* 부모 없는 하위 권한은 저장하지 않는다 */
 
   try {
     var defaultBranch = document.getElementById('inp-desk-default-branch')?.value || null;
@@ -28647,8 +28677,42 @@ async function initNajePlan(){
   await npLoadAll();
 }
 function npIsTeacher(){ return !!(currentUser && currentUser.role === 'teacher'); }
+/* 편집(추가·수정·삭제·교재별 지정) 가능 여부 — 관리자·선생님은 늘, 데스크는 naje_plan_edit 권한이 있을 때만 */
+function npCanEdit(){
+  if (!currentUser) return false;
+  if (currentUser.role === 'desk') return deskHasPerm('naje_plan_edit');
+  return currentUser.role === 'admin' || currentUser.role === 'teacher';
+}
 async function npLoadFilters(){
   var isAdmin = currentUser && currentUser.role === 'admin';
+  /* 조회 전용(데스크·편집 권한 없음)이면 교재별 지정 탭을 숨긴다 */
+  var bookTab = document.querySelector('.np-tab[data-tab="book"]');
+  if (bookTab) bookTab.style.display = npCanEdit() ? '' : 'none';
+  if (!npCanEdit() && _np.tab === 'book') _np.tab = 'student';
+  var lbl0 = document.getElementById('np-scope-label');
+  if (lbl0 && !npIsTeacher()) lbl0.textContent = (currentUser && currentUser.role === 'desk' && !npCanEdit()) ? '조회 전용 — 편집 권한이 없습니다' : '학생마다 어떤 N제 교재를 언제까지 풀어야 하는지';
+  /* 데스크(권한 naje_plan): 담당 분원만 — 중등 일일N제 체크와 같은 규칙('전체 분원' 없음, 1개면 잠금, 담당 분원이 비어 있으면 제한 없음) */
+  var deskIds = (currentUser && currentUser.role === 'desk' && typeof getDeskAllowedBranchIds === 'function') ? getDeskAllowedBranchIds() : [];
+  var bSelD = document.getElementById('np-branch');
+  if (bSelD && deskIds.length) {
+    var prevB = bSelD.value, bn = {};
+    try {
+      var brD = await db.from('branches').select('id,name').in('id', deskIds).order('name');
+      (brD.data || []).forEach(function(x){ bn[x.id] = x.name; });
+    } catch(e) { console.error('[np] 분원 로드 실패:', e); }
+    var idsD = deskIds.filter(function(id){ return bn[id]; }); if (!idsD.length) idsD = deskIds.slice();
+    bSelD.innerHTML = '';
+    idsD.forEach(function(id){ var o = document.createElement('option'); o.value = id; o.textContent = bn[id] || '담당 분원'; bSelD.appendChild(o); });
+    if (prevB && idsD.indexOf(prevB) !== -1) bSelD.value = prevB;
+    bSelD.disabled = (idsD.length === 1);
+    bSelD.style.display = '';
+    bSelD.dataset.desk = '1';
+    await npLoadTeachers(bSelD.value);
+    return;
+  }
+  if (bSelD && bSelD.dataset.desk) {   /* 데스크가 쓰던 화면을 다른 계정이 이어 쓸 때 원래 모양으로 */
+    bSelD.innerHTML = '<option value="">전체 분원</option>'; bSelD.disabled = false; delete bSelD.dataset.desk;
+  }
   if (npIsTeacher()) {   /* 선생님 — 내 학생만. 선생님·분원 고르기는 숨긴다 */
     _np.teachers = [{ id: currentUser.id, name: currentUser.name || '' }];
     var tSel0 = document.getElementById('np-teacher'); if (tSel0) tSel0.style.display = 'none';
@@ -28726,6 +28790,7 @@ async function npLoadAll(){
   }
 }
 function npTab(t){
+  if (t === 'book' && !npCanEdit()) t = 'student';
   _np.tab = t;
   document.querySelectorAll('.np-tab').forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-tab') === t); b.classList.toggle('btn-primary', b.getAttribute('data-tab') === t); });
   npRender();
@@ -28746,8 +28811,8 @@ function npChip(p, base){
   if (npIsHold(p)) cls = p.end_date < base ? 'background:#f1f5f9;color:#94a3b8' : 'background:#e5e7eb;color:#374151;border:1px solid #9ca3af';
   return '<span style="display:inline-flex;align-items:center;gap:4px;margin:2px 4px 2px 0;padding:2px 4px 2px 8px;border-radius:7px;font-size:12px;font-weight:700;white-space:nowrap;' + cls + '" title="' + npEsc(p.note || '') + '">'
     + (npIsHold(p) ? '⏸ ' : '📘 ') + npEsc(p.book_name) + ' <span style="font-weight:600;opacity:.8">' + npMD(p.start_date) + '~' + npMD(p.end_date) + '</span>'
-    + '<button onclick="npOpenModal(\'' + p.student_id + '\',\'' + p.id + '\')" title="수정" style="border:none;background:transparent;cursor:pointer;font-size:11px;padding:0 2px">✎</button>'
-    + '<button onclick="npDelete(\'' + p.id + '\')" title="삭제" style="border:none;background:transparent;cursor:pointer;font-size:11px;padding:0 2px;color:#b91c1c">✕</button></span>';
+    + (npCanEdit() ? '<button onclick="npOpenModal(\'' + p.student_id + '\',\'' + p.id + '\')" title="수정" style="border:none;background:transparent;cursor:pointer;font-size:11px;padding:0 2px">✎</button>'
+    + '<button onclick="npDelete(\'' + p.id + '\')" title="삭제" style="border:none;background:transparent;cursor:pointer;font-size:11px;padding:0 2px;color:#b91c1c">✕</button>' : '') + '</span>';
 }
 function npRender(){
   var wrap = document.getElementById('np-wrap'); if (!wrap) return;
@@ -28776,6 +28841,7 @@ function npRender(){
     { hd: '#831843', lite: '#FFF1F2', border: '#FECDD3', sub: '#FFE4E6' }
   ];
   _np.cards = [];   /* 반 전체 계획 버튼이 가리키는 카드별 학생(지금 화면에 보이는 학생만) */
+  var edit = npCanEdit();   /* 조회 전용이면 + 계획 · ＋ 반 전체 · 일괄 삭제 · 칩의 ✎✕ 를 그리지 않는다 */
   function card(k, list, col){
     var ci = _np.cards.length; _np.cards.push({ name: k, ids: list.map(function(st){ return st.id; }) });
     var planned = list.filter(function(st){ return npPlansOf(st.id).length; }).length;
@@ -28785,23 +28851,23 @@ function npRender(){
         + '<td style="padding:5px 8px;font-size:11px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0">' + npEsc((st.school || '') + (st.grade ? ' ' + st.grade + (/^\d+$/.test(st.grade) ? '학년' : '') : '')) + '</td>'
         + '<td style="padding:5px 8px;font-size:12px;font-weight:700;color:#1e293b;white-space:nowrap">' + npEsc(st.name) + '</td>'
         + '<td style="padding:3px 6px">' + (ps.length ? ps.map(function(p){ return npChip(p, base); }).join('') : '<span style="font-size:11px;color:#cbd5e1">계획 없음</span>') + '</td>'
-        + '<td style="padding:3px 6px;text-align:center"><button class="btn btn-sm" onclick="npOpenModal(\'' + st.id + '\',null)" style="font-weight:700;font-size:11px;padding:3px 8px;background:#fff;border-color:' + col.border + ';color:' + col.hd + '">+ 계획</button></td></tr>';
+        + (edit ? '<td style="padding:3px 6px;text-align:center"><button class="btn btn-sm" onclick="npOpenModal(\'' + st.id + '\',null)" style="font-weight:700;font-size:11px;padding:3px 8px;background:#fff;border-color:' + col.border + ';color:' + col.hd + '">+ 계획</button></td>' : '') + '</tr>';
     }).join('');
     return '<div style="border:1.5px solid ' + col.border + ';border-radius:10px;overflow:hidden;height:100%">'
       + '<div style="background:' + col.hd + ';padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px">'
         + '<span style="font-size:12px;font-weight:700;color:#fff;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + npEsc(k) + '</span>'
         + '<span style="display:flex;gap:4px;flex-shrink:0"><span style="background:rgba(255,255,255,0.2);color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:100px;white-space:nowrap">' + list.length + '명</span>'
         + '<span style="background:rgba(255,255,255,0.85);color:' + col.hd + ';font-size:11px;font-weight:700;padding:2px 8px;border-radius:100px;white-space:nowrap">계획 ' + planned + '</span>'
-        + '<button onclick="npOpenClassModal(' + ci + ')" title="이 반에 보이는 학생 모두에게 같은 계획을 넣습니다" style="border:1.5px solid rgba(255,255,255,0.7);background:transparent;color:#fff;font-size:11px;font-weight:700;padding:1px 8px;border-radius:100px;cursor:pointer;white-space:nowrap">＋ 반 전체</button>'
-        + '<button onclick="npOpenClassDelete(' + ci + ')" title="이 반에 보이는 학생들의 같은 계획을 한 번에 지웁니다" style="border:1.5px solid rgba(255,255,255,0.45);background:transparent;color:#fecaca;font-size:11px;font-weight:700;padding:1px 8px;border-radius:100px;cursor:pointer;white-space:nowrap">일괄 삭제</button></span>'
+        + (edit ? '<button onclick="npOpenClassModal(' + ci + ')" title="이 반에 보이는 학생 모두에게 같은 계획을 넣습니다" style="border:1.5px solid rgba(255,255,255,0.7);background:transparent;color:#fff;font-size:11px;font-weight:700;padding:1px 8px;border-radius:100px;cursor:pointer;white-space:nowrap">＋ 반 전체</button>'
+        + '<button onclick="npOpenClassDelete(' + ci + ')" title="이 반에 보이는 학생들의 같은 계획을 한 번에 지웁니다" style="border:1.5px solid rgba(255,255,255,0.45);background:transparent;color:#fecaca;font-size:11px;font-weight:700;padding:1px 8px;border-radius:100px;cursor:pointer;white-space:nowrap">일괄 삭제</button>' : '') + '</span>'
       + '</div>'
       + '<table style="width:100%;border-collapse:collapse;table-layout:fixed">'
-        + '<colgroup><col style="width:26%"><col style="width:17%"><col><col style="width:62px"></colgroup>'
+        + '<colgroup><col style="width:26%"><col style="width:17%"><col>' + (edit ? '<col style="width:62px">' : '') + '</colgroup>'
         + '<thead><tr style="background:' + col.sub + '">'
           + '<th style="padding:4px 8px;font-size:10px;font-weight:700;color:' + col.hd + ';text-align:left">학교/학년</th>'
           + '<th style="padding:4px 8px;font-size:10px;font-weight:700;color:' + col.hd + ';text-align:left">이름</th>'
           + '<th style="padding:4px 6px;font-size:10px;font-weight:700;color:' + col.hd + ';text-align:left">계획 (교재 · 기간)</th>'
-          + '<th style="padding:4px 6px"></th>'
+          + (edit ? '<th style="padding:4px 6px"></th>' : '')
         + '</tr></thead><tbody>' + rows + '</tbody></table></div>';
   }
   var h = '<div style="padding:10px">';
@@ -28893,6 +28959,7 @@ function npBookCount(){
 }
 function npBookCheckAll(on){ document.querySelectorAll('.npb-chk').forEach(function(c){ c.checked = on; }); npBookCount(); }
 async function npBulkAssign(){
+  if (!npCanEdit()) { alert('편집 권한이 없습니다.'); return; }
   var bookId = (document.getElementById('npb-book') || {}).value || '';
   var book = _np.books.find(function(b){ return b.id === bookId; });
   var start = (document.getElementById('npb-start') || {}).value || '', end = (document.getElementById('npb-end') || {}).value || '';
@@ -28986,6 +29053,7 @@ function npRemoveRow(i){
 /* 반 일괄 삭제 — 카드에 보이는 학생들의 계획을 '같은 교재(또는 보류)·같은 기간' 끼리 묶어 보여 주고, 고른 묶음을 한 번에 지운다.
    계획은 학생마다 한 줄이라 묶음 번호가 없다 — 반 전체로 넣었든 한 명씩 넣었든 내용이 같으면 한 묶음이 된다 */
 function npOpenClassDelete(ci){
+  if (!npCanEdit()) { alert('편집 권한이 없습니다.'); return; }
   var c = (_np.cards || [])[ci]; if (!c) return;
   var map = {}, groups = [];
   _np.plans.forEach(function(q){
@@ -29052,6 +29120,7 @@ function npOpenClassModal(ci){
   npOpenModal(c.ids[0], null, { name: c.name, ids: c.ids.slice() });
 }
 function npOpenModal(studentId, planId, bulk){
+  if (!npCanEdit()) { alert('편집 권한이 없습니다.'); return; }
   _np.bulk = (bulk && !planId) ? bulk : null;
   var st = _np.students.find(function(x){ return x.id === studentId; });
   var p = planId ? _np.plans.find(function(x){ return x.id === planId; }) : null;
@@ -29133,6 +29202,7 @@ async function npSavePlan(){
   } catch(e) { alert('저장 실패: ' + (e.message || e)); btn.disabled = false; btn.textContent = '💾 저장'; }
 }
 async function npDelete(planId){
+  if (!npCanEdit()) { alert('편집 권한이 없습니다.'); return; }
   var p = _np.plans.find(function(x){ return x.id === planId; }); if (!p) return;
   var s = _np.students.find(function(x){ return x.id === p.student_id; });
   if (!confirm((s ? s.name + ' · ' : '') + p.book_name + ' ' + npMD(p.start_date) + '~' + npMD(p.end_date) + '\n이 계획을 삭제할까요?')) return;
