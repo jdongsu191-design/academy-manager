@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#1F3A51">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BMAPS">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<title>BMAPS · 청라관 출결 [v0.1]</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="assets/boot-retry.js?v=1"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  button { touch-action: manipulation; font-family: inherit; }
+  body { font-family: 'Pretendard', 'Noto Sans KR', -apple-system, sans-serif; background: #0f172a; color: #1e293b; -webkit-text-size-adjust: 100%; }
+  .app { min-height: 100vh; display: flex; flex-direction: column; }
+  .topbar { position: sticky; top: 0; z-index: 50; background: linear-gradient(135deg, #0f766e, #0e7490); color: #fff; display: flex; align-items: center; gap: 12px; padding: 10px 18px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+  .topbar .t { font-size: 15px; font-weight: 800; }
+  .topbar .v { font-size: 10.5px; background: rgba(255,255,255,.18); padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+  .topbar .sp { flex: 1; }
+  .topbar button { font-size: 12px; font-weight: 700; color: #fff; background: rgba(255,255,255,.15); border: 1px solid rgba(255,255,255,.3); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  .body { flex: 1; display: flex; align-items: flex-start; justify-content: center; padding: 20px; }
+  .screen { display: none; width: 100%; }
+  .screen.active { display: block; }
+
+  /* ---- 키오스크 ---- */
+  .kiosk-wrap { max-width: 480px; margin: 40px auto 0; text-align: center; }
+  .kcard { background: #fff; border-radius: 24px; padding: 36px 28px; box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+  .ktitle { font-size: 24px; font-weight: 800; color: #0f766e; margin-bottom: 6px; }
+  .ksub { font-size: 14px; color: #64748b; margin-bottom: 20px; }
+  .kp-display { font-size: 38px; font-weight: 800; letter-spacing: 10px; color: #0f172a; min-height: 56px; padding: 8px 0 16px; font-family: "SF Mono","Menlo","Consolas",monospace; }
+  .kp-display .ph { color: #cbd5e1; }
+  .kp-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 8px auto 0; max-width: 320px; }
+  .kp-key { aspect-ratio: 1.4/1; font-size: 26px; font-weight: 700; color: #1e293b; background: #f1f5f9; border: none; border-radius: 14px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .kp-key:active { background: #cbd5e1; transform: scale(.96); }
+  .kp-key.del { background: #fef2f2; color: #dc2626; font-size: 24px; }
+  .kp-key.ent { background: #0f766e; color: #fff; font-size: 28px; }
+  .kerr { min-height: 22px; margin-top: 14px; font-size: 14px; color: #dc2626; font-weight: 700; }
+  .cf-name { font-size: 40px; font-weight: 800; color: #0e7490; margin: 10px 0; }
+  .cf-info { font-size: 16px; color: #475569; margin-bottom: 10px; }
+  .cf-plan { font-size: 14px; color: #0f766e; font-weight: 700; margin-bottom: 28px; }
+  .cf-row { display: flex; gap: 12px; }
+  .cbtn { flex: 1; padding: 20px; font-size: 19px; font-weight: 800; border: none; border-radius: 16px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .cbtn:active { transform: scale(.97); }
+  .cbtn.yes { background: #0f766e; color: #fff; }
+  .cbtn.no { background: #f1f5f9; color: #64748b; border: 1.5px solid #cbd5e1; }
+  .act-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+  .abtn { padding: 26px 10px; font-size: 20px; font-weight: 800; border: none; border-radius: 16px; cursor: pointer; color: #fff; -webkit-tap-highlight-color: transparent; }
+  .abtn:disabled { opacity: .3; cursor: default; }
+  .abtn.in { background: #16a34a; } .abtn.out { background: #f59e0b; } .abtn.back { background: #0284c7; } .abtn.leave { background: #64748b; }
+  .kdone { font-size: 30px; font-weight: 800; color: #0f766e; padding: 30px 0 10px; }
+  .kdone-sub { font-size: 15px; color: #475569; }
+
+  /* ---- 관리 ---- */
+  .admin-wrap { max-width: 1400px; margin: 0 auto; width: 100%; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+  .tab { padding: 9px 16px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.08); color: #e2e8f0; font-size: 13px; font-weight: 700; cursor: pointer; }
+  .tab.active { background: #fff; color: #0f766e; }
+  .pane { display: none; background: #fff; border-radius: 16px; padding: 16px 18px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+  .pane.active { display: block; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .bar input, .bar select { padding: 7px 10px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 13px; font-family: inherit; }
+  .btn { padding: 7px 12px; border-radius: 8px; border: 1.5px solid #cbd5e1; background: #fff; font-size: 13px; font-weight: 700; cursor: pointer; color: #334155; }
+  .btn.pri { background: #0f766e; border-color: #0f766e; color: #fff; }
+  .btn.danger { color: #b91c1c; border-color: #fca5a5; }
+  .btn.sm { padding: 4px 8px; font-size: 12px; }
+  .muted { color: #64748b; font-size: 12px; }
+  table.grid { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.grid th { background: #1e293b; color: #e2e8f0; font-size: 11.5px; padding: 7px 8px; text-align: left; position: sticky; top: 0; }
+  table.grid td { padding: 6px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+  table.grid tr:nth-child(even) td { background: #f8fafc; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+  .tag.ok { background: #dcfce7; color: #166534; } .tag.late { background: #fef9c3; color: #854d0e; } .tag.early { background: #fef3c7; color: #92400e; }
+  .tag.abs { background: #fee2e2; color: #991b1b; } .tag.exc { background: #e5e7eb; color: #374151; } .tag.free { background: #e0f2fe; color: #075985; }
+  .tag.in { background: #dcfce7; color: #166534; } .tag.out { background: #fef3c7; color: #92400e; } .tag.leave { background: #e2e8f0; color: #334155; } .tag.wait { background: #f1f5f9; color: #64748b; }
+  /* 주간표 칸 */
+  .wk td.day { cursor: pointer; min-width: 128px; }
+  .wk td.day:hover { outline: 2px solid #99f6e4; }
+  .wk .plan { font-size: 11.5px; color: #0f766e; font-weight: 700; white-space: nowrap; }
+  .wk .plan.none { color: #cbd5e1; font-weight: 500; }
+  .wk .real { font-size: 12px; color: #1e293b; white-space: nowrap; }
+  .wk .judge { font-size: 11px; margin-top: 2px; }
+  .wk td.day.c-late, .wk td.day.c-early { background: #fefce8 !important; }
+  .wk td.day.c-abs { background: #fef2f2 !important; }
+  .wk td.day.c-exc { background: #f3f4f6 !important; }
+  .wk td.day.c-none { background: #fafafa !important; }
+  .wk td.day.c-free { background: #f0f9ff !important; }
+  .wk td.sum { text-align: right; font-weight: 700; white-space: nowrap; }
+  .pct-bad { color: #b91c1c; } .pct-mid { color: #b45309; } .pct-good { color: #166534; }
+  /* 스케줄 편집 */
+  .sch-grid { display: grid; grid-template-columns: 56px 1fr 1fr; gap: 6px 10px; align-items: center; max-width: 560px; }
+  .sch-grid .d { font-weight: 800; color: #334155; }
+  .slot { display: flex; gap: 4px; align-items: center; }
+  .slot input { padding: 5px 6px; border: 1.5px solid #cbd5e1; border-radius: 7px; font-size: 13px; width: 92px; font-family: inherit; }
+  /* 모달 */
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 3000; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .mbox { background: #fff; border-radius: 16px; max-width: 560px; width: 100%; max-height: 92vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+  .mhead { background: #0f766e; color: #fff; padding: 14px 18px; display: flex; align-items: center; justify-content: space-between; }
+  .mhead b { font-size: 15px; }
+  .mbody { padding: 14px 18px; overflow-y: auto; flex: 1; }
+  .mfoot { padding: 12px 18px; border-top: 1px solid #e2e8f0; display: flex; gap: 8px; justify-content: flex-end; }
+  .frow { display: grid; grid-template-columns: 90px 1fr; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 13px; }
+  .frow input, .frow select, .frow textarea { padding: 7px 9px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 13px; font-family: inherit; width: 100%; }
+  /* 인증 차단 */
+  .blocker { position: fixed; inset: 0; background: rgba(15,23,42,.92); z-index: 9000; display: none; align-items: center; justify-content: center; padding: 20px; }
+  .blocker.show { display: flex; }
+  .bk { background: #fff; border-radius: 18px; padding: 28px 24px; max-width: 380px; width: 100%; text-align: center; }
+  .bk h3 { font-size: 17px; font-weight: 800; color: #0f766e; margin-bottom: 8px; }
+  .bk p { font-size: 13px; color: #64748b; line-height: 1.6; margin-bottom: 14px; }
+  .bk .err { min-height: 20px; font-size: 13px; color: #dc2626; font-weight: 700; margin-bottom: 10px; }
+  .bk button { width: 100%; padding: 11px; border-radius: 10px; border: none; background: #0f766e; color: #fff; font-weight: 800; font-size: 14px; cursor: pointer; margin-bottom: 8px; }
+  .bk button.back { background: #f1f5f9; color: #475569; }
+  @media (max-width: 700px) { .body { padding: 10px; } .pane { padding: 12px; } .sch-grid { grid-template-columns: 44px 1fr; } }
+</style>
+<script src="/auto-reload.js"></script>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <span class="t">🏢 BMAPS · 청라관 출결</span><span class="v">v0.1</span>
+    <span class="sp"></span>
+    <button id="mode-kiosk" onclick="crShowKiosk()" style="display:none">📱 키오스크</button>
+    <button id="mode-admin" onclick="crOpenAdmin()">🔧 관리</button>
+  </div>
+  <div class="body">
+
+    <!-- ===== 키오스크 ===== -->
+    <div class="screen active" id="scr-kiosk">
+      <div class="kiosk-wrap">
+        <div class="kcard" id="k-code">
+          <div class="ktitle">청라관 독서실</div>
+          <div class="ksub">키오스크 코드를 입력하세요</div>
+          <div class="kp-display" id="kp-display"><span class="ph">••••</span></div>
+          <div class="kp-pad">
+            <button class="kp-key" onclick="kpKey('1')">1</button><button class="kp-key" onclick="kpKey('2')">2</button><button class="kp-key" onclick="kpKey('3')">3</button>
+            <button class="kp-key" onclick="kpKey('4')">4</button><button class="kp-key" onclick="kpKey('5')">5</button><button class="kp-key" onclick="kpKey('6')">6</button>
+            <button class="kp-key" onclick="kpKey('7')">7</button><button class="kp-key" onclick="kpKey('8')">8</button><button class="kp-key" onclick="kpKey('9')">9</button>
+            <button class="kp-key del" onclick="kpDel()">⌫</button><button class="kp-key" onclick="kpKey('0')">0</button><button class="kp-key ent" onclick="kpEnter()">✓</button>
+          </div>
+          <div class="kerr" id="kp-err"></div>
+        </div>
+        <div class="kcard" id="k-confirm" style="display:none">
+          <div class="ksub">본인이 맞나요?</div>
+          <div class="cf-name" id="cf-name"></div>
+          <div class="cf-info" id="cf-info"></div>
+          <div class="cf-plan" id="cf-plan"></div>
+          <div class="cf-row"><button class="cbtn no" onclick="kReset()">아니에요</button><button class="cbtn yes" onclick="kConfirmYes()">네, 맞아요</button></div>
+        </div>
+        <div class="kcard" id="k-action" style="display:none">
+          <div class="cf-name" id="ac-name" style="font-size:28px"></div>
+          <div class="cf-info" id="ac-state"></div>
+          <div class="act-grid">
+            <button class="abtn in" id="ab-in" onclick="kMark('in')">🟢 등원</button>
+            <button class="abtn out" id="ab-out" onclick="kMark('out')">🚪 외출</button>
+            <button class="abtn back" id="ab-back" onclick="kMark('back')">↩ 복귀</button>
+            <button class="abtn leave" id="ab-leave" onclick="kMark('leave')">🏠 하원</button>
+          </div>
+          <div class="kerr" id="ac-err"></div>
+          <button class="btn" style="margin-top:14px" onclick="kReset()">← 처음으로</button>
+        </div>
+        <div class="kcard" id="k-done" style="display:none">
+          <div class="kdone" id="kd-title"></div>
+          <div class="kdone-sub" id="kd-sub"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== 관리 ===== -->
+    <div class="screen" id="scr-admin">
+      <div class="admin-wrap">
+        <div class="tabs">
+          <button class="tab active" data-t="today" onclick="crTab('today')">📍 오늘 현황</button>
+          <button class="tab" data-t="week" onclick="crTab('week')">📅 주간표</button>
+          <button class="tab" data-t="sched" onclick="crTab('sched')">🗓 스케줄</button>
+          <button class="tab" data-t="members" onclick="crTab('members')">👥 학생 등록</button>
+          <button class="tab" data-t="settings" onclick="crTab('settings')">⚙ 설정</button>
+        </div>
+
+        <div class="pane active" id="pane-today">
+          <div class="bar">
+            <b id="today-title"></b>
+            <span class="muted" id="today-stats"></span>
+            <span class="sp" style="flex:1"></span>
+            <input type="text" id="today-q" placeholder="이름 검색" oninput="crRenderToday()">
+            <button class="btn" onclick="crLoadToday()">↻ 새로고침</button>
+          </div>
+          <div id="today-wrap" class="muted">불러오는 중...</div>
+        </div>
+
+        <div class="pane" id="pane-week">
+          <div class="bar">
+            <button class="btn" onclick="crWeekMove(-1)">◀</button>
+            <b id="week-title"></b>
+            <button class="btn" onclick="crWeekMove(1)">▶</button>
+            <button class="btn sm" onclick="crWeekMove(0)">이번 주</button>
+            <span class="sp" style="flex:1"></span>
+            <input type="text" id="week-q" placeholder="이름 검색" oninput="crRenderWeek()">
+            <select id="week-sort" onchange="crRenderWeek()"><option value="name">이름순</option><option value="pct">이행률 낮은 순</option></select>
+          </div>
+          <div class="muted" style="margin-bottom:8px">칸: 윗줄 계획 · 가운데 실제(등원~하원) · 아랫줄 판정. 칸을 누르면 그날 기록을 고칩니다. 면제일은 계획에서 뺍니다. 계획 없는 날 등원은 '자율'로 실제만 더합니다.</div>
+          <div id="week-wrap" style="overflow:auto;max-height:72vh" class="muted">불러오는 중...</div>
+        </div>
+
+        <div class="pane" id="pane-sched">
+          <div class="bar">
+            <select id="sch-student" onchange="crSchedPick()"><option value="">학생 선택</option></select>
+            <span class="muted">적용 시작(월요일)</span><input type="date" id="sch-from" onchange="crSchedFromChange()">
+            <span class="muted" id="sch-total"></span>
+            <span class="sp" style="flex:1"></span>
+            <button class="btn pri" onclick="crSchedSave()">💾 이 주부터 적용</button>
+          </div>
+          <div id="sch-editor" class="muted">학생을 고르세요.</div>
+          <div id="sch-history" style="margin-top:14px"></div>
+        </div>
+
+        <div class="pane" id="pane-members">
+          <div class="bar">
+            <input type="text" id="mem-q" placeholder="이름 검색" oninput="crRenderMembers()">
+            <label class="muted"><input type="checkbox" id="mem-left" onchange="crRenderMembers()"> 종료 학생도</label>
+            <span class="sp" style="flex:1"></span>
+            <button class="btn pri" onclick="crMemberAddOpen()">＋ 학생 등록</button>
+          </div>
+          <div id="mem-wrap" class="muted">불러오는 중...</div>
+        </div>
+
+        <div class="pane" id="pane-settings">
+          <div class="frow"><span>지각 허용</span><span><input type="number" id="set-late" min="0" max="60" style="width:90px"> 분 — 계획 시작 + 이 시간까지 정상</span></div>
+          <div class="frow"><span>조퇴 기준</span><span><input type="number" id="set-early" min="0" max="60" style="width:90px"> 분 — 계획 종료 − 이 시간 이전 하원이면 조퇴</span></div>
+          <div class="frow"><span>외출 차감</span><span><label><input type="checkbox" id="set-out"> 외출 시간을 실제 공부시간에서 뺀다</label></span></div>
+          <button class="btn pri" onclick="crSettingsSave()">💾 저장</button>
+          <div class="muted" style="margin-top:12px">영업일은 새벽 1시 10분까지 전날로 봅니다(독서실 출결과 같은 규칙). 하루 2구간일 때 구간 사이 시간은 외출로 세지 않습니다.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="blocker" id="blocker">
+  <div class="bk">
+    <h3>🔒 관리자 인증</h3>
+    <p>청라관 출결 관리는 <b>관리자 계정</b>만 사용할 수 있습니다.<br>BMAPS 에 관리자로 로그인되어 있어야 합니다.</p>
+    <div class="err" id="auth-err"></div>
+    <button onclick="crCheckAuth()">관리자 확인</button>
+    <button class="back" onclick="document.getElementById('blocker').classList.remove('show')">← 키오스크로 돌아가기</button>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+   [SUPABASE]
+============================================================ */
+const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+window.CHEONGNA_VERSION = 'v0.1';
+var CR_BRANCH_ID = '79a12fae-74a0-45ae-854d-103caff9c0cc';   /* branches.청라관 — 학생 등록 목록 기본 범위 */
+var DAY_KO = ['일','월','화','수','목','금','토'];
+
+/* ============================================================
+   [STATE]
+============================================================ */
+var _cr = { user:null, members:[], memberMap:{}, schedules:[], att:[], settings:{ late_grace_min:10, early_leave_min:10, out_counts:true },
+            weekStart:null, today:null, tab:'today', kiosk:{ code:'', student:null, row:null } };
+
+/* ============================================================
+   [UTIL]
+============================================================ */
+function esc(v){ return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function ymd(d){ return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+function parseYmd(s){ var p = s.split('-'); return new Date(+p[0], +p[1]-1, +p[2]); }
+function addDays(s, n){ var d = parseYmd(s); d.setDate(d.getDate() + n); return ymd(d); }
+function md(s){ var p = s.split('-'); return (+p[1]) + '/' + (+p[2]); }
+/* 영업일: 01:10 전은 전날 (독서실과 같은 규칙) */
+function bizToday(){ var d = new Date(); if (d.getHours() < 1 || (d.getHours() === 1 && d.getMinutes() < 10)) d.setDate(d.getDate() - 1); return ymd(d); }
+function nowHM(){ var d = new Date(); return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0'); }
+function hm2min(t){ if (!t) return null; var p = String(t).split(':'); var m = (+p[0]) * 60 + (+p[1]); if (m < 70) m += 1440; /* 00:00~01:09 는 전날 밤으로 */ return m; }
+function min2hm(m){ m = Math.max(0, Math.round(m)); return Math.floor(m/60) + ':' + String(m%60).padStart(2,'0'); }
+function hmShort(t){ return t ? String(t).slice(0,5) : ''; }
+function mondayOf(s){ var d = parseYmd(s); var w = d.getDay(); d.setDate(d.getDate() - ((w + 6) % 7)); return ymd(d); }
+function pctClass(p){ return p == null ? '' : (p < 70 ? 'pct-bad' : (p < 90 ? 'pct-mid' : 'pct-good')); }
+
+/* ============================================================
+   [SCHEDULE] 학생·날짜 → 그날 계획 구간 (적용일 ≤ 그 주 월요일 중 가장 최근 버전)
+============================================================ */
+function schedFor(sid, date){
+  var mon = mondayOf(date), best = null;
+  _cr.schedules.forEach(function(s){ if (s.student_id === sid && s.effective_from <= mon && (!best || s.effective_from > best.effective_from)) best = s; });
+  return best;
+}
+function slotsFor(sid, date){
+  var s = schedFor(sid, date); if (!s) return [];
+  var dow = parseYmd(date).getDay();
+  var arr = (s.slots || {})[String(dow)] || [];
+  return arr.filter(function(x){ return x && x[0] && x[1]; });
+}
+function slotsMinutes(slots){ var m = 0; slots.forEach(function(x){ m += Math.max(0, hm2min(x[1]) - hm2min(x[0])); }); return m; }
+function slotsText(slots){ return slots.map(function(x){ return x[0] + '~' + x[1]; }).join(' · '); }
+
+/* ============================================================
+   [JUDGE] 하루 판정
+   plan 분, real 분, status: none(계획 없음·미등원) | free(계획 없는데 등원) | exc(면제) | abs(결석) | wait(아직 안 옴, 오늘) | in(재실) | out(외출 중) | ok | late | early | late+early
+============================================================ */
+function judgeDay(sid, date, row){
+  var slots = slotsFor(sid, date), plan = slotsMinutes(slots), st = _cr.settings;
+  var r = { slots:slots, plan:plan, real:0, status:'none', flags:[], lateMin:0, earlyMin:0, outMin:0, countPlan:plan };
+  var ci = row && row.check_in ? hm2min(row.check_in) : null, co = row && row.check_out ? hm2min(row.check_out) : null;
+  var outs = (row && Array.isArray(row.outs)) ? row.outs : [];
+  var open = outs.some(function(o){ return o.out && !o.back; });
+  if (ci != null) {
+    var end = co != null ? co : (date === _cr.today ? hm2min(nowHM()) : ci);
+    var om = 0; outs.forEach(function(o){ if (o.out) om += Math.max(0, (o.back ? hm2min(o.back) : (date === _cr.today ? hm2min(nowHM()) : hm2min(o.out))) - hm2min(o.out)); });
+    r.outMin = om;
+    r.real = Math.max(0, end - ci - (st.out_counts ? om : 0));
+  }
+  if (row && row.excuse) { r.status = 'exc'; r.countPlan = 0; return r; }
+  if (!plan) { r.status = ci != null ? (co != null ? 'free' : (open ? 'out' : 'in')) : 'none'; return r; }
+  if (ci == null) {
+    var lastEnd = hm2min(slots[slots.length-1][1]);
+    if (date > _cr.today) { r.status = 'plan'; return r; }   /* 미래 날짜 — 예정 */
+    r.status = (date < _cr.today || (date === _cr.today && hm2min(nowHM()) > lastEnd)) ? 'abs' : 'wait';
+    return r;
+  }
+  var first = hm2min(slots[0][0]), last = hm2min(slots[slots.length-1][1]);
+  if (ci > first + (+st.late_grace_min || 0)) { r.lateMin = ci - first; r.flags.push('late'); }
+  if (co == null) { r.status = open ? 'out' : 'in'; return r; }
+  if (co < last - (+st.early_leave_min || 0)) { r.earlyMin = last - co; r.flags.push('early'); }
+  r.status = r.flags.length ? r.flags.join('+') : 'ok';
+  return r;
+}
+function judgeTag(j){
+  var m = { ok:['ok','✓ 정상'], late:['late','지각 ' + j.lateMin + '분'], early:['early','조퇴 ' + j.earlyMin + '분'], 'late+early':['late','지각 ' + j.lateMin + ' · 조퇴 ' + j.earlyMin],
+            abs:['abs','결석'], exc:['exc','면제'], free:['free','자율'], in:['in','재실'], out:['out','외출 중'], wait:['wait','미등원'], plan:['wait','예정'], none:['wait','—'] };
+  var t = m[j.status] || m.none;
+  return '<span class="tag ' + t[0] + '">' + t[1] + '</span>';
+}
+
+/* ============================================================
+   [DATA]
+============================================================ */
+async function crLoadBase(){
+  var m = await db.from('cr_members').select('student_id,kiosk_code,joined_on,left_on,note,student:student_id(id,name,school,grade,school_level,phone,status,branch_id)').order('joined_on');
+  if (m.error) throw m.error;
+  _cr.members = (m.data || []).filter(function(x){ return x.student; }).sort(function(a,b){ return String(a.student.name).localeCompare(String(b.student.name), 'ko'); });
+  _cr.memberMap = {}; _cr.members.forEach(function(x){ _cr.memberMap[x.student_id] = x; });
+  var s = await db.from('cr_schedules').select('*').order('effective_from');
+  if (s.error) throw s.error;
+  _cr.schedules = s.data || [];
+  var st = await db.from('cr_settings').select('key,value');
+  if (!st.error) (st.data || []).forEach(function(r){ _cr.settings[r.key] = r.value; });
+}
+function activeMembers(on){ return _cr.members.filter(function(x){ return !x.left_on || x.left_on >= on; }); }
+async function crLoadAtt(from, to){
+  var r = await db.from('cr_attendance').select('*').gte('attend_date', from).lte('attend_date', to);
+  if (r.error) throw r.error;
+  _cr.att = r.data || [];
+}
+function attOf(sid, date){ return _cr.att.find(function(a){ return a.student_id === sid && a.attend_date === date; }) || null; }
+function showErr(el, e){ el.innerHTML = '<div style="color:#dc2626;padding:20px">' + esc(e.message || e) + (/cr_|schema cache/i.test(String(e.message || e)) ? '<br><span class="muted">cr_ 표가 아직 없습니다. migrations/20261203_cheongna_attendance.sql 을 먼저 실행하세요.</span>' : '') + '</div>'; }
+
+/* ============================================================
+   [KIOSK]
+============================================================ */
+function kpRender(){ var d = document.getElementById('kp-display'); d.innerHTML = _cr.kiosk.code ? esc(_cr.kiosk.code.replace(/./g, '●')) : '<span class="ph">••••</span>'; }
+function kpKey(k){ if (_cr.kiosk.code.length >= 8) return; _cr.kiosk.code += k; kpRender(); document.getElementById('kp-err').textContent = ''; }
+function kpDel(){ _cr.kiosk.code = _cr.kiosk.code.slice(0, -1); kpRender(); }
+function kShow(id){ ['k-code','k-confirm','k-action','k-done'].forEach(function(x){ document.getElementById(x).style.display = x === id ? '' : 'none'; }); }
+function kReset(){ _cr.kiosk = { code:'', student:null, row:null }; kpRender(); document.getElementById('kp-err').textContent = ''; kShow('k-code'); clearTimeout(_kDoneT); }
+var _kDoneT = null;
+async function kpEnter(){
+  var err = document.getElementById('kp-err'), code = _cr.kiosk.code.trim();
+  if (code.length < 4) { err.textContent = '코드는 4자리 이상입니다.'; return; }
+  err.textContent = '확인 중...';
+  try {
+    var r = await db.from('cr_members').select('student_id,kiosk_code,left_on,student:student_id(id,name,school,grade,status)').eq('kiosk_code', code);
+    if (r.error) throw r.error;
+    var rows = (r.data || []).filter(function(x){ return x.student && !x.left_on && x.student.status !== 'inactive'; });
+    if (!rows.length) { err.textContent = '해당 코드의 학생을 찾을 수 없습니다.'; return; }
+    if (rows.length > 1) { err.textContent = '코드가 중복됩니다. 데스크에 문의하세요.'; return; }
+    _cr.kiosk.student = rows[0].student;
+    _cr.today = bizToday();
+    /* 오늘 계획은 스케줄 표에서 그 학생 것만 읽는다 */
+    var s = await db.from('cr_schedules').select('*').eq('student_id', rows[0].student_id).lte('effective_from', mondayOf(_cr.today)).order('effective_from', { ascending:false }).limit(1);
+    _cr.schedules = s.data || [];
+    var slots = slotsFor(rows[0].student_id, _cr.today);
+    document.getElementById('cf-name').textContent = rows[0].student.name;
+    document.getElementById('cf-info').textContent = [rows[0].student.school, rows[0].student.grade].filter(Boolean).join(' · ') || '—';
+    document.getElementById('cf-plan').textContent = slots.length ? '오늘 계획 ' + slotsText(slots) : '오늘 계획 없음 (자율)';
+    err.textContent = ''; kShow('k-confirm');
+  } catch(e) { console.error(e); err.textContent = '조회 오류. 다시 시도해주세요.'; }
+}
+async function kConfirmYes(){
+  var stu = _cr.kiosk.student; if (!stu) return;
+  var r = await db.from('cr_attendance').select('*').eq('student_id', stu.id).eq('attend_date', _cr.today).maybeSingle();
+  _cr.kiosk.row = r.data || null;
+  document.getElementById('ac-name').textContent = stu.name;
+  kActionButtons(); kShow('k-action');
+}
+function kActionButtons(){
+  var row = _cr.kiosk.row, state = 'before', outs = (row && Array.isArray(row.outs)) ? row.outs : [];
+  if (row && row.check_in) state = row.check_out ? 'left' : (outs.some(function(o){ return o.out && !o.back; }) ? 'out' : 'in');
+  var txt = { before:'아직 등원 전입니다', in:'재실 중 · 등원 ' + hmShort(row && row.check_in), out:'외출 중 · ' + hmShort(outs.length ? outs[outs.length-1].out : ''), left:'하원 완료 · ' + hmShort(row && row.check_out) };
+  document.getElementById('ac-state').textContent = txt[state];
+  var en = { before:['in'], in:['out','leave'], out:['back'], left:[] };
+  ['in','out','back','leave'].forEach(function(k){ document.getElementById('ab-' + k).disabled = en[state].indexOf(k) === -1; });
+  document.getElementById('ac-err').textContent = state === 'left' ? '오늘은 이미 하원했습니다. 다시 등원하려면 관리자에게 말하세요.' : '';
+}
+async function kMark(type){
+  var stu = _cr.kiosk.student, row = _cr.kiosk.row, t = nowHM(), err = document.getElementById('ac-err');
+  if (!stu) return;
+  try {
+    var patch = { last_action_at: new Date().toISOString(), last_action_type: type };
+    var outs = (row && Array.isArray(row.outs)) ? row.outs.slice() : [];
+    if (type === 'in') patch.check_in = t;
+    else if (type === 'out') { outs.push({ out: t }); patch.outs = outs; }
+    else if (type === 'back') { for (var i = outs.length-1; i >= 0; i--) if (!outs[i].back) { outs[i].back = t; break; } patch.outs = outs; }
+    else if (type === 'leave') patch.check_out = t;
+    var r;
+    if (row) r = await db.from('cr_attendance').update(patch).eq('id', row.id);
+    else { patch.student_id = stu.id; patch.attend_date = _cr.today; r = await db.from('cr_attendance').insert(patch); }
+    if (r.error) throw r.error;
+    var names = { in:'등원', out:'외출', back:'복귀', leave:'하원' };
+    document.getElementById('kd-title').textContent = '✅ ' + names[type] + ' ' + t;
+    document.getElementById('kd-sub').textContent = stu.name + ' · ' + (type === 'leave' ? '오늘도 수고했어요' : (type === 'in' ? '좋은 하루 되세요' : ''));
+    kShow('k-done');
+    _kDoneT = setTimeout(kReset, 2500);
+  } catch(e) { err.textContent = '저장 실패: ' + (e.message || e); }
+}
+
+/* ============================================================
+   [AUTH] 관리자만
+============================================================ */
+function crOpenAdmin(){ if (_cr.user) { crShowAdmin(); return; } document.getElementById('blocker').classList.add('show'); crCheckAuth(); }
+async function crCheckAuth(){
+  var el = document.getElementById('auth-err'); el.textContent = '확인 중...';
+  try {
+    var id = localStorage.getItem('savedUserId');
+    if (!id) { el.textContent = 'BMAPS 에 먼저 로그인해주세요.'; return; }
+    var res = await bmapsFetchUser(db, id, 'id,name,role,is_master');
+    if (res.unreachable) { el.textContent = '서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.'; return; }
+    if (!res.data) { el.textContent = '사용자 정보를 찾을 수 없습니다.'; return; }
+    if (res.data.role !== 'admin') { el.textContent = '관리자 계정만 사용할 수 있습니다.'; return; }
+    _cr.user = res.data;
+    document.getElementById('blocker').classList.remove('show');
+    crShowAdmin();
+  } catch(e) { el.textContent = '인증 오류: ' + (e.message || e); }
+}
+function crShowKiosk(){
+  document.getElementById('scr-admin').classList.remove('active'); document.getElementById('scr-kiosk').classList.add('active');
+  document.getElementById('mode-kiosk').style.display = 'none'; document.getElementById('mode-admin').style.display = '';
+  kReset();
+}
+async function crShowAdmin(){
+  document.getElementById('scr-kiosk').classList.remove('active'); document.getElementById('scr-admin').classList.add('active');
+  document.getElementById('mode-kiosk').style.display = ''; document.getElementById('mode-admin').style.display = 'none';
+  _cr.today = bizToday();
+  if (!_cr.weekStart) _cr.weekStart = mondayOf(_cr.today);
+  try { await crLoadBase(); } catch(e) { showErr(document.getElementById('today-wrap'), e); showErr(document.getElementById('week-wrap'), e); showErr(document.getElementById('mem-wrap'), e); return; }
+  crTab(_cr.tab);
+}
+function crTab(t){
+  _cr.tab = t;
+  document.querySelectorAll('.tab').forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-t') === t); });
+  document.querySelectorAll('.pane').forEach(function(p){ p.classList.toggle('active', p.id === 'pane-' + t); });
+  if (t === 'today') crLoadToday();
+  if (t === 'week') crLoadWeek();
+  if (t === 'sched') crSchedInit();
+  if (t === 'members') crRenderMembers();
+  if (t === 'settings') crSettingsRender();
+}
+
+/* ============================================================
+   [TODAY]
+============================================================ */
+async function crLoadToday(){
+  var w = document.getElementById('today-wrap');
+  _cr.today = bizToday();
+  document.getElementById('today-title').textContent = md(_cr.today) + ' (' + DAY_KO[parseYmd(_cr.today).getDay()] + ') 오늘 현황';
+  try { await crLoadAtt(_cr.today, _cr.today); crRenderToday(); } catch(e) { showErr(w, e); }
+}
+function crRenderToday(){
+  var w = document.getElementById('today-wrap'), q = (document.getElementById('today-q').value || '').trim();
+  var list = activeMembers(_cr.today).filter(function(m){ return !q || String(m.student.name).indexOf(q) !== -1; });
+  var cnt = { plan:0, in:0, out:0, left:0, wait:0, abs:0 };
+  var rows = list.map(function(m){
+    var row = attOf(m.student_id, _cr.today), j = judgeDay(m.student_id, _cr.today, row);
+    if (j.plan) cnt.plan++;
+    if (j.status === 'in') cnt.in++; else if (j.status === 'out') cnt.out++; else if (j.status === 'wait') cnt.wait++; else if (j.status === 'abs') cnt.abs++;
+    else if (row && row.check_out) cnt.left++;
+    var outsTxt = (row && Array.isArray(row.outs) ? row.outs : []).map(function(o){ return hmShort(o.out) + '~' + (o.back ? hmShort(o.back) : '…'); }).join(', ');
+    return { m:m, row:row, j:j, html:'<tr><td><b>' + esc(m.student.name) + '</b><div class="muted">' + esc([m.student.school, m.student.grade].filter(Boolean).join(' ')) + '</div></td>'
+      + '<td class="plan ' + (j.plan ? '' : 'none') + '" style="font-weight:700;color:' + (j.plan ? '#0f766e' : '#cbd5e1') + '">' + (j.plan ? slotsText(j.slots) + '<div class="muted">' + min2hm(j.plan) + '</div>' : '계획 없음') + '</td>'
+      + '<td>' + (row && row.check_in ? hmShort(row.check_in) : '—') + '</td><td>' + (outsTxt || '—') + '</td><td>' + (row && row.check_out ? hmShort(row.check_out) : '—') + '</td>'
+      + '<td>' + judgeTag(j) + (row && row.excuse ? ' <span class="muted">' + esc(row.excuse) + '</span>' : '') + '</td>'
+      + '<td>' + (j.real ? min2hm(j.real) : '—') + '</td>'
+      + '<td><button class="btn sm" onclick="crDayModal(\'' + m.student_id + '\',\'' + _cr.today + '\')">✎</button></td></tr>' };
+  });
+  var order = { out:0, in:1, wait:2, abs:3, late:4, early:4, 'late+early':4, ok:5, free:5, exc:6, none:7 };
+  rows.sort(function(a,b){ var d = (order[a.j.status] ?? 9) - (order[b.j.status] ?? 9); return d || String(a.m.student.name).localeCompare(String(b.m.student.name), 'ko'); });
+  document.getElementById('today-stats').textContent = '등록 ' + list.length + '명 · 오늘 계획 ' + cnt.plan + '명 · 재실 ' + cnt.in + ' · 외출 ' + cnt.out + ' · 하원 ' + cnt.left + ' · 미등원 ' + cnt.wait + ' · 결석 ' + cnt.abs;
+  if (!rows.length) { w.innerHTML = '<div class="muted" style="padding:30px;text-align:center">등록된 학생이 없습니다. [학생 등록] 탭에서 추가하세요.</div>'; return; }
+  w.innerHTML = '<table class="grid"><thead><tr><th>학생</th><th>오늘 계획</th><th>등원</th><th>외출</th><th>하원</th><th>상태</th><th>실제</th><th></th></tr></thead><tbody>' + rows.map(function(r){ return r.html; }).join('') + '</tbody></table>';
+}
+
+/* ============================================================
+   [WEEK]
+============================================================ */
+function crWeekMove(n){ _cr.weekStart = n === 0 ? mondayOf(bizToday()) : addDays(_cr.weekStart, n * 7); crLoadWeek(); }
+async function crLoadWeek(){
+  var w = document.getElementById('week-wrap'), from = _cr.weekStart, to = addDays(from, 4);
+  _cr.today = bizToday();
+  document.getElementById('week-title').textContent = md(from) + ' ~ ' + md(to) + (from === mondayOf(_cr.today) ? ' (이번 주)' : '');
+  try { await crLoadAtt(from, to); crRenderWeek(); } catch(e) { showErr(w, e); }
+}
+function crRenderWeek(){
+  var w = document.getElementById('week-wrap'), q = (document.getElementById('week-q').value || '').trim(), sort = document.getElementById('week-sort').value;
+  var days = [0,1,2,3,4].map(function(i){ return addDays(_cr.weekStart, i); });
+  var list = activeMembers(_cr.weekStart).filter(function(m){ return !q || String(m.student.name).indexOf(q) !== -1; });
+  var rows = list.map(function(m){
+    var plan = 0, real = 0, cells = days.map(function(d){
+      var row = attOf(m.student_id, d), j = judgeDay(m.student_id, d, row);
+      plan += j.countPlan; real += j.real;
+      var cls = j.status === 'abs' ? 'c-abs' : (j.status === 'exc' ? 'c-exc' : (/late|early/.test(j.status) ? 'c-late' : (j.status === 'free' ? 'c-free' : (!j.plan ? 'c-none' : ''))));
+      var realTxt = row && row.check_in ? hmShort(row.check_in) + '~' + (row.check_out ? hmShort(row.check_out) : '…') + (j.outMin ? ' <span class="muted">외출' + j.outMin + '</span>' : '') : '';
+      return '<td class="day ' + cls + '" onclick="crDayModal(\'' + m.student_id + '\',\'' + d + '\')">'
+        + '<div class="plan ' + (j.plan ? '' : 'none') + '">' + (j.plan ? slotsText(j.slots) : '계획 없음') + '</div>'
+        + '<div class="real">' + (realTxt || '&nbsp;') + '</div>'
+        + '<div class="judge">' + (j.status === 'none' ? '' : judgeTag(j)) + (row && row.excuse ? ' <span class="muted">' + esc(row.excuse) + '</span>' : '') + '</div></td>';
+    });
+    var pct = plan ? Math.round(real / plan * 100) : null;
+    return { m:m, plan:plan, real:real, pct:pct, html:'<tr><td style="white-space:nowrap"><b>' + esc(m.student.name) + '</b><div class="muted">' + esc(m.student.grade || '') + '</div></td>' + cells.join('')
+      + '<td class="sum">' + min2hm(plan) + '</td><td class="sum">' + min2hm(real) + '</td><td class="sum ' + pctClass(pct) + '">' + (pct == null ? '—' : pct + '%') + '</td></tr>' };
+  });
+  rows.sort(function(a,b){ if (sort === 'pct') { var pa = a.pct == null ? 999 : a.pct, pb = b.pct == null ? 999 : b.pct; if (pa !== pb) return pa - pb; } return String(a.m.student.name).localeCompare(String(b.m.student.name), 'ko'); });
+  if (!rows.length) { w.innerHTML = '<div class="muted" style="padding:30px;text-align:center">표시할 학생이 없습니다.</div>'; return; }
+  w.innerHTML = '<table class="grid wk"><thead><tr><th>학생</th>' + days.map(function(d){ return '<th' + (d === _cr.today ? ' style="background:#0f766e"' : '') + '>' + DAY_KO[parseYmd(d).getDay()] + ' ' + md(d) + '</th>'; }).join('')
+    + '<th style="text-align:right">계획</th><th style="text-align:right">실제</th><th style="text-align:right">이행률</th></tr></thead><tbody>' + rows.map(function(r){ return r.html; }).join('') + '</tbody></table>';
+}
+
+/* ============================================================
+   [DAY MODAL] 그날 기록 수정 (등원·외출·하원·면제·메모)
+============================================================ */
+function crDayModal(sid, date){
+  var m = _cr.memberMap[sid]; if (!m) return;
+  var row = attOf(sid, date), outs = (row && Array.isArray(row.outs)) ? row.outs : [], slots = slotsFor(sid, date);
+  var ex = document.getElementById('cr-modal'); if (ex) ex.remove();
+  var el = document.createElement('div'); el.className = 'modal'; el.id = 'cr-modal';
+  var outRows = outs.concat([{}, {}]).slice(0, Math.max(outs.length + 1, 2)).map(function(o, i){ return '<div class="slot" style="margin-bottom:4px"><input type="time" class="dm-out" value="' + esc(hmShort(o.out)) + '"> ~ <input type="time" class="dm-back" value="' + esc(hmShort(o.back)) + '"></div>'; }).join('');
+  el.innerHTML = '<div class="mbox"><div class="mhead"><b>✎ ' + esc(m.student.name) + ' · ' + md(date) + ' (' + DAY_KO[parseYmd(date).getDay()] + ')</b><button class="btn sm" onclick="document.getElementById(\'cr-modal\').remove()">✕</button></div>'
+    + '<div class="mbody">'
+    + '<div class="frow"><span>계획</span><span style="color:#0f766e;font-weight:700">' + (slots.length ? slotsText(slots) + ' (' + min2hm(slotsMinutes(slots)) + ')' : '없음') + '</span></div>'
+    + '<div class="frow"><span>등원</span><input type="time" id="dm-in" value="' + esc(hmShort(row && row.check_in)) + '"></div>'
+    + '<div class="frow"><span>외출</span><div id="dm-outs">' + outRows + '</div></div>'
+    + '<div class="frow"><span>하원</span><input type="time" id="dm-leave" value="' + esc(hmShort(row && row.check_out)) + '"></div>'
+    + '<div class="frow"><span>면제</span><select id="dm-excuse"><option value="">없음</option>' + ['병결','학교 행사','가족 행사','기타'].map(function(x){ return '<option' + (row && row.excuse === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>'
+    + '<div class="frow"><span>메모</span><input type="text" id="dm-memo" value="' + esc(row && row.memo) + '" maxlength="120"></div>'
+    + '<div class="muted">외출 줄은 빈 줄을 그대로 두면 무시됩니다. 면제를 고르면 그날 계획은 주 합계에서 빠집니다.</div>'
+    + '</div><div class="mfoot">' + (row ? '<button class="btn danger" onclick="crDayDelete(\'' + row.id + '\')">기록 삭제</button>' : '') + '<span style="flex:1"></span>'
+    + '<button class="btn" onclick="document.getElementById(\'cr-modal\').remove()">취소</button><button class="btn pri" onclick="crDaySave(\'' + sid + '\',\'' + date + '\')">💾 저장</button></div></div>';
+  el.addEventListener('click', function(e){ if (e.target === el) el.remove(); });
+  document.body.appendChild(el);
+}
+async function crDaySave(sid, date){
+  var row = attOf(sid, date);
+  var outs = []; var os = document.querySelectorAll('#dm-outs .dm-out'), bs = document.querySelectorAll('#dm-outs .dm-back');
+  for (var i = 0; i < os.length; i++) { if (os[i].value) outs.push(bs[i].value ? { out: os[i].value, back: bs[i].value } : { out: os[i].value }); }
+  var patch = { check_in: document.getElementById('dm-in').value || null, check_out: document.getElementById('dm-leave').value || null, outs: outs,
+                excuse: document.getElementById('dm-excuse').value || null, memo: (document.getElementById('dm-memo').value || '').trim() || null };
+  if (patch.check_out && !patch.check_in) { alert('등원 시각 없이 하원만 넣을 수 없습니다.'); return; }
+  try {
+    var r;
+    if (row) r = await db.from('cr_attendance').update(patch).eq('id', row.id);
+    else { patch.student_id = sid; patch.attend_date = date; r = await db.from('cr_attendance').insert(patch); }
+    if (r.error) throw r.error;
+    document.getElementById('cr-modal').remove();
+    if (_cr.tab === 'today') crLoadToday(); else crLoadWeek();
+  } catch(e) { alert('저장 실패: ' + (e.message || e)); }
+}
+async function crDayDelete(id){
+  if (!confirm('이날 기록을 삭제할까요?')) return;
+  var r = await db.from('cr_attendance').delete().eq('id', id);
+  if (r.error) { alert('삭제 실패: ' + r.error.message); return; }
+  document.getElementById('cr-modal').remove();
+  if (_cr.tab === 'today') crLoadToday(); else crLoadWeek();
+}
+
+/* ============================================================
+   [SCHEDULE EDIT]
+============================================================ */
+function crSchedInit(){
+  var sel = document.getElementById('sch-student'), keep = sel.value;
+  sel.innerHTML = '<option value="">학생 선택</option>' + activeMembers(_cr.today).map(function(m){ return '<option value="' + m.student_id + '">' + esc(m.student.name) + (m.student.grade ? ' (' + esc(m.student.grade) + ')' : '') + '</option>'; }).join('');
+  if (keep) sel.value = keep;
+  var f = document.getElementById('sch-from'); if (!f.value) f.value = mondayOf(_cr.today);
+  crSchedPick();
+}
+function crSchedFromChange(){ var f = document.getElementById('sch-from'); if (f.value) f.value = mondayOf(f.value); crSchedPick(); }
+function crSchedPick(){
+  var sid = document.getElementById('sch-student').value, ed = document.getElementById('sch-editor'), hist = document.getElementById('sch-history');
+  if (!sid) { ed.innerHTML = '<span class="muted">학생을 고르세요.</span>'; hist.innerHTML = ''; document.getElementById('sch-total').textContent = ''; return; }
+  var from = document.getElementById('sch-from').value || mondayOf(_cr.today);
+  var exact = _cr.schedules.find(function(s){ return s.student_id === sid && s.effective_from === from; });
+  var base = exact || schedFor(sid, from);   /* 같은 주 버전이 있으면 그것, 없으면 직전 버전을 바탕으로 */
+  var slots = base ? (base.slots || {}) : {};
+  var h = '<div class="muted" style="margin-bottom:8px">' + (exact ? '이 주에 적용된 스케줄을 고칩니다.' : (base ? md(base.effective_from) + ' 적용본을 바탕으로 새 버전을 만듭니다.' : '새 스케줄입니다.')) + ' 하루 최대 2구간.</div><div class="sch-grid"><div></div><div class="muted">1구간</div><div class="muted">2구간</div>';
+  for (var d = 1; d <= 5; d++) {
+    var arr = slots[String(d)] || [];
+    h += '<div class="d">' + DAY_KO[d] + '</div>';
+    for (var k = 0; k < 2; k++) {
+      var sl = arr[k] || ['', ''];
+      h += '<div class="slot"><input type="time" id="sl-' + d + '-' + k + '-a" value="' + esc(sl[0]) + '" oninput="crSchedTotal()"> ~ <input type="time" id="sl-' + d + '-' + k + '-b" value="' + esc(sl[1]) + '" oninput="crSchedTotal()">'
+        + (k === 0 ? '<button class="btn sm" title="월요일 값을 금요일까지 복사" onclick="crSchedCopy(' + d + ')">⇩</button>' : '') + '</div>';
+    }
+  }
+  ed.innerHTML = h + '</div>';
+  crSchedTotal();
+  var list = _cr.schedules.filter(function(s){ return s.student_id === sid; }).sort(function(a,b){ return a.effective_from < b.effective_from ? 1 : -1; });
+  hist.innerHTML = list.length ? '<div class="muted" style="margin-bottom:4px">적용 이력</div><table class="grid"><thead><tr><th>적용 시작</th><th>월</th><th>화</th><th>수</th><th>목</th><th>금</th><th>주 계획</th><th></th></tr></thead><tbody>'
+    + list.map(function(s){ return '<tr><td>' + md(s.effective_from) + '</td>' + [1,2,3,4,5].map(function(d){ var a = (s.slots || {})[String(d)] || []; return '<td>' + (a.length ? esc(slotsText(a)) : '<span class="muted">—</span>') + '</td>'; }).join('')
+      + '<td><b>' + min2hm(s.weekly_minutes) + '</b></td><td><button class="btn sm" onclick="document.getElementById(\'sch-from\').value=\'' + s.effective_from + '\';crSchedPick()">열기</button> <button class="btn sm danger" onclick="crSchedDelete(\'' + s.id + '\')">삭제</button></td></tr>'; }).join('') + '</tbody></table>' : '';
+}
+function crSchedRead(){
+  var slots = {}, total = 0, err = null;
+  for (var d = 1; d <= 5; d++) {
+    var arr = [];
+    for (var k = 0; k < 2; k++) {
+      var a = document.getElementById('sl-' + d + '-' + k + '-a').value, b = document.getElementById('sl-' + d + '-' + k + '-b').value;
+      if (!a && !b) continue;
+      if (!a || !b) { err = DAY_KO[d] + '요일 ' + (k+1) + '구간: 시작·종료를 모두 넣으세요.'; continue; }
+      if (hm2min(b) <= hm2min(a)) { err = DAY_KO[d] + '요일 ' + (k+1) + '구간: 종료가 시작보다 빠릅니다.'; continue; }
+      arr.push([a, b]); total += hm2min(b) - hm2min(a);
+    }
+    if (arr.length === 2 && hm2min(arr[1][0]) < hm2min(arr[0][1])) err = DAY_KO[d] + '요일: 2구간이 1구간과 겹칩니다.';
+    if (arr.length) slots[String(d)] = arr;
+  }
+  return { slots:slots, total:total, err:err };
+}
+function crSchedTotal(){ var r = crSchedRead(); document.getElementById('sch-total').innerHTML = '주 계획 <b>' + min2hm(r.total) + '</b>' + (r.err ? ' <span style="color:#dc2626">' + esc(r.err) + '</span>' : ''); }
+function crSchedCopy(d){
+  for (var k = 0; k < 2; k++) { var a = document.getElementById('sl-' + d + '-' + k + '-a').value, b = document.getElementById('sl-' + d + '-' + k + '-b').value;
+    for (var dd = d + 1; dd <= 5; dd++) { document.getElementById('sl-' + dd + '-' + k + '-a').value = a; document.getElementById('sl-' + dd + '-' + k + '-b').value = b; } }
+  crSchedTotal();
+}
+async function crSchedSave(){
+  var sid = document.getElementById('sch-student').value, from = document.getElementById('sch-from').value;
+  if (!sid) { alert('학생을 고르세요.'); return; }
+  if (!from) { alert('적용 시작일을 넣으세요.'); return; }
+  var r = crSchedRead(); if (r.err) { alert(r.err); return; }
+  if (!Object.keys(r.slots).length && !confirm('모든 요일이 비어 있습니다. 이 주부터 계획 없음으로 저장할까요?')) return;
+  var row = { student_id: sid, effective_from: from, slots: r.slots, weekly_minutes: r.total, created_by: _cr.user ? _cr.user.id : null };
+  var res = await db.from('cr_schedules').upsert(row, { onConflict: 'student_id,effective_from' });
+  if (res.error) { alert('저장 실패: ' + res.error.message); return; }
+  var s = await db.from('cr_schedules').select('*').order('effective_from'); _cr.schedules = s.data || _cr.schedules;
+  crSchedPick();
+  alert('✅ ' + md(from) + ' 주부터 적용되는 스케줄을 저장했습니다. (주 ' + min2hm(r.total) + ')');
+}
+async function crSchedDelete(id){
+  if (!confirm('이 적용본을 삭제할까요? 그 주부터는 직전 적용본이 쓰입니다.')) return;
+  var r = await db.from('cr_schedules').delete().eq('id', id); if (r.error) { alert('삭제 실패: ' + r.error.message); return; }
+  _cr.schedules = _cr.schedules.filter(function(s){ return s.id !== id; }); crSchedPick();
+}
+
+/* ============================================================
+   [MEMBERS]
+============================================================ */
+function crRenderMembers(){
+  var w = document.getElementById('mem-wrap'), q = (document.getElementById('mem-q').value || '').trim(), left = document.getElementById('mem-left').checked;
+  var list = _cr.members.filter(function(m){ return (left || !m.left_on) && (!q || String(m.student.name).indexOf(q) !== -1); });
+  if (!list.length) { w.innerHTML = '<div class="muted" style="padding:30px;text-align:center">등록된 학생이 없습니다.</div>'; return; }
+  w.innerHTML = '<table class="grid"><thead><tr><th>학생</th><th>학교·학년</th><th>코드</th><th>등록일</th><th>현재 스케줄(주)</th><th>종료일</th><th>메모</th><th></th></tr></thead><tbody>'
+    + list.map(function(m){ var s = schedFor(m.student_id, _cr.today); return '<tr' + (m.left_on ? ' style="opacity:.55"' : '') + '><td><b>' + esc(m.student.name) + '</b></td><td>' + esc([m.student.school, m.student.grade].filter(Boolean).join(' ')) + '</td>'
+      + '<td><code>' + esc(m.kiosk_code || '—') + '</code></td><td>' + esc(m.joined_on) + '</td><td>' + (s ? min2hm(s.weekly_minutes) + ' <span class="muted">(' + md(s.effective_from) + '~)</span>' : '<span class="muted">없음</span>') + '</td>'
+      + '<td>' + esc(m.left_on || '') + '</td><td class="muted">' + esc(m.note) + '</td>'
+      + '<td style="white-space:nowrap"><button class="btn sm" onclick="crMemberEdit(\'' + m.student_id + '\')">✎</button> <button class="btn sm danger" onclick="crMemberRemove(\'' + m.student_id + '\')">삭제</button></td></tr>'; }).join('') + '</tbody></table>';
+}
+async function crMemberAddOpen(){
+  var ex = document.getElementById('cr-modal'); if (ex) ex.remove();
+  var el = document.createElement('div'); el.className = 'modal'; el.id = 'cr-modal';
+  el.innerHTML = '<div class="mbox"><div class="mhead"><b>＋ 학생 등록</b><button class="btn sm" onclick="document.getElementById(\'cr-modal\').remove()">✕</button></div><div class="mbody">'
+    + '<div class="bar"><input type="text" id="ma-q" placeholder="이름 검색" oninput="crMemberAddRender()"><label class="muted"><input type="checkbox" id="ma-all" onchange="crMemberAddLoad()"> 다른 분원 학생도</label></div>'
+    + '<div id="ma-list" class="muted">불러오는 중...</div></div></div>';
+  el.addEventListener('click', function(e){ if (e.target === el) el.remove(); });
+  document.body.appendChild(el);
+  crMemberAddLoad();
+}
+var _maRows = [];
+async function crMemberAddLoad(){
+  var all = document.getElementById('ma-all').checked;
+  var q = db.from('users').select('id,name,school,grade,phone,branch_id').eq('role','student').eq('status','active').is('deleted_at', null).order('name');
+  if (!all) q = q.eq('branch_id', CR_BRANCH_ID);
+  var r = await q; _maRows = (r.data || []).filter(function(u){ return !_cr.memberMap[u.id]; });
+  crMemberAddRender();
+}
+function crMemberAddRender(){
+  var q = (document.getElementById('ma-q').value || '').trim(), box = document.getElementById('ma-list');
+  var list = _maRows.filter(function(u){ return !q || String(u.name).indexOf(q) !== -1; }).slice(0, 80);
+  box.innerHTML = list.length ? '<table class="grid"><tbody>' + list.map(function(u){ return '<tr><td><b>' + esc(u.name) + '</b></td><td class="muted">' + esc([u.school, u.grade].filter(Boolean).join(' ')) + '</td><td><button class="btn sm pri" onclick="crMemberAdd(\'' + u.id + '\')">등록</button></td></tr>'; }).join('') + '</tbody></table>' : '<div class="muted" style="padding:20px;text-align:center">학생이 없습니다.</div>';
+}
+async function crMemberAdd(uid){
+  var u = _maRows.find(function(x){ return x.id === uid; }); if (!u) return;
+  var def = String(u.phone || '').replace(/\D/g, '').slice(-4);
+  var code = prompt(u.name + ' 키오스크 코드 (4자리 이상)', def);
+  if (code == null) return; code = code.trim();
+  if (code.length < 4) { alert('4자리 이상이어야 합니다.'); return; }
+  var r = await db.from('cr_members').insert({ student_id: uid, kiosk_code: code });
+  if (r.error) { alert('등록 실패: ' + (r.error.code === '23505' ? '이미 쓰는 코드입니다. 다른 코드를 넣으세요.' : r.error.message)); return; }
+  await crLoadBase(); document.getElementById('cr-modal').remove(); crRenderMembers();
+}
+function crMemberEdit(sid){
+  var m = _cr.memberMap[sid]; if (!m) return;
+  var ex = document.getElementById('cr-modal'); if (ex) ex.remove();
+  var el = document.createElement('div'); el.className = 'modal'; el.id = 'cr-modal';
+  el.innerHTML = '<div class="mbox"><div class="mhead"><b>✎ ' + esc(m.student.name) + '</b><button class="btn sm" onclick="document.getElementById(\'cr-modal\').remove()">✕</button></div><div class="mbody">'
+    + '<div class="frow"><span>코드</span><input type="text" id="me-code" value="' + esc(m.kiosk_code) + '"></div>'
+    + '<div class="frow"><span>등록일</span><input type="date" id="me-join" value="' + esc(m.joined_on) + '"></div>'
+    + '<div class="frow"><span>종료일</span><input type="date" id="me-left" value="' + esc(m.left_on || '') + '"></div>'
+    + '<div class="frow"><span>메모</span><input type="text" id="me-note" value="' + esc(m.note) + '"></div>'
+    + '<div class="muted">종료일을 넣으면 그날 이후 오늘 현황·주간표·키오스크에서 빠집니다(기록은 남습니다).</div>'
+    + '</div><div class="mfoot"><button class="btn" onclick="document.getElementById(\'cr-modal\').remove()">취소</button><button class="btn pri" onclick="crMemberSave(\'' + sid + '\')">💾 저장</button></div></div>';
+  document.body.appendChild(el);
+}
+async function crMemberSave(sid){
+  var patch = { kiosk_code: (document.getElementById('me-code').value || '').trim() || null, joined_on: document.getElementById('me-join').value || null, left_on: document.getElementById('me-left').value || null, note: (document.getElementById('me-note').value || '').trim() || null };
+  if (!patch.joined_on) { alert('등록일을 넣으세요.'); return; }
+  var r = await db.from('cr_members').update(patch).eq('student_id', sid);
+  if (r.error) { alert('저장 실패: ' + (r.error.code === '23505' ? '이미 쓰는 코드입니다.' : r.error.message)); return; }
+  await crLoadBase(); document.getElementById('cr-modal').remove(); crRenderMembers();
+}
+async function crMemberRemove(sid){
+  var m = _cr.memberMap[sid]; if (!m) return;
+  if (!confirm(m.student.name + ' 등록을 삭제할까요?\n출결·스케줄 기록도 함께 지워집니다. 기록을 남기려면 대신 종료일을 넣으세요.')) return;
+  var r = await db.from('cr_members').delete().eq('student_id', sid);
+  if (r.error) { alert('삭제 실패: ' + r.error.message); return; }
+  await db.from('cr_attendance').delete().eq('student_id', sid);
+  await db.from('cr_schedules').delete().eq('student_id', sid);
+  await crLoadBase(); crRenderMembers();
+}
+
+/* ============================================================
+   [SETTINGS]
+============================================================ */
+function crSettingsRender(){
+  document.getElementById('set-late').value = +_cr.settings.late_grace_min || 0;
+  document.getElementById('set-early').value = +_cr.settings.early_leave_min || 0;
+  document.getElementById('set-out').checked = _cr.settings.out_counts !== false;
+}
+async function crSettingsSave(){
+  var rows = [ { key:'late_grace_min', value: +document.getElementById('set-late').value || 0 }, { key:'early_leave_min', value: +document.getElementById('set-early').value || 0 }, { key:'out_counts', value: !!document.getElementById('set-out').checked } ];
+  var r = await db.from('cr_settings').upsert(rows, { onConflict:'key' });
+  if (r.error) { alert('저장 실패: ' + r.error.message); return; }
+  rows.forEach(function(x){ _cr.settings[x.key] = x.value; });
+  alert('✅ 저장했습니다.');
+}
+
+/* ============================================================
+   [INIT]
+============================================================ */
+window.addEventListener('DOMContentLoaded', function(){
+  kpRender();
+  if (new URLSearchParams(location.search).get('admin') === '1') crOpenAdmin();
+});
+</script>
+</body>
+</html>
