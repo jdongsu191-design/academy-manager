@@ -4226,6 +4226,21 @@
 </div>
 
 <!-- 포텐셜 분기 점수표 (누락 점검 · 총점 · 학년×레벨 순위) -->
+<!-- 포텐셜 입력 기한 ON/OFF (2026-12-03) — app_settings key 'pt_input_window', 관리자만 저장 -->
+<div id="modal-ptWin" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:3100;align-items:center;justify-content:center;padding:16px">
+  <div style="background:#fff;border-radius:16px;max-width:520px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.2);overflow:hidden;max-height:88vh;display:flex;flex-direction:column">
+    <div style="background:#9a3412;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
+      <div style="color:#fff;font-size:14.5px;font-weight:700">⏱ 포텐셜 입력 기한 적용 <span id="pt-win-title" style="font-weight:600;opacity:.85"></span></div>
+      <button onclick="closeModal('ptWin')" style="background:rgba(255,255,255,0.15);border:none;color:#fff;width:28px;height:28px;border-radius:8px;cursor:pointer;font-size:16px">×</button>
+    </div>
+    <div id="pt-win-body" style="padding:14px 18px;overflow-y:auto;font-size:13px;color:#1f2937"></div>
+    <div style="padding:10px 18px;border-top:1px solid #e5e7eb;display:flex;align-items:center;gap:8px;background:#fafafa;flex-shrink:0">
+      <span id="pt-win-note" style="font-size:11.5px;color:#6b7280;flex:1"></span>
+      <button onclick="closeModal('ptWin')" style="font-size:12.5px;padding:7px 12px;border:1.5px solid #cbd5e1;border-radius:8px;background:#fff;cursor:pointer">취소</button>
+      <button id="pt-win-save" onclick="ptWinSave()" style="font-size:12.5px;font-weight:700;padding:7px 14px;border:none;border-radius:8px;background:#9a3412;color:#fff;cursor:pointer">저장</button>
+    </div>
+  </div>
+</div>
 <div id="modal-ptGrid" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:3000;align-items:center;justify-content:center;padding:16px">
   <div style="background:#fff;border-radius:16px;max-width:1180px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.2);overflow:hidden;max-height:90vh;display:flex;flex-direction:column">
     <div style="background:#1e3a5f;padding:16px 20px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
@@ -4237,6 +4252,7 @@
       <select id="pt-grid-quarter" onchange="ptGridReload()" style="padding:7px 12px;border:1.5px solid #93c5fd;border-radius:8px;font-size:13px;outline:none;background:#fff;cursor:pointer"></select>
       <span id="pt-grid-meta" style="font-size:11.5px;color:#6b7280;white-space:nowrap"></span>
       <span style="flex:1;min-width:8px"></span>
+      <button id="pt-win-btn" onclick="ptWinOpen()" style="display:none;font-size:12px;font-weight:700;padding:7px 12px;border:1.5px solid #fdba74;border-radius:8px;background:#fff;color:#9a3412;cursor:pointer;white-space:nowrap" title="분기·회차별로 입력 기한(회차일+7일) 적용을 켜고 끕니다">⏱ 입력 기한</button>
       <button onclick="ptRankOpen()" style="font-size:12px;font-weight:700;padding:7px 12px;border:1.5px solid #6ee7b7;border-radius:8px;background:#fff;color:#065f46;cursor:pointer;white-space:nowrap">🏆 분기별 성적 현황</button>
     </div>
     <div class="pt-toolrow" style="background:#fbfdff">
@@ -9813,6 +9829,7 @@ async function ptRankOpen(){
   _ptQCache = {};   // ⚠ 회차관리에서 휴강·분기를 바꿨을 수 있다. 열 때마다 새로 받는다
   if (typeof closeModal === 'function') closeModal('ptGrid');
   try { await wsLoadSessions('potential'); } catch(e) { console.error('[ptRankOpen]', e); }
+  await ptWinLoad();
   var qmap = ptQuarterMap();
   var qs = {};
   Object.keys(qmap).forEach(function(d){ qs[qmap[d]] = true; });
@@ -9916,7 +9933,7 @@ async function ptRankReload(){
     _ptRankData = { quarter: q, dates: dates, groups: groups, students: ids.length,
                     missTotal: _ptGridData.missTotal, lateTotal: _ptGridData.lateTotal };
     body.innerHTML = ptRankBuildHTML(false);
-    if (meta) meta.textContent = '회차 ' + dates.length + '개 · 응시 학생 ' + ids.length + '명';
+    if (meta) meta.textContent = '회차 ' + dates.length + '개 · 응시 학생 ' + ids.length + '명' + ptWinNote(q, dates);
   } catch(e) {
     console.error('[ptRankReload]', e);
     body.innerHTML = '<div style="text-align:center;padding:40px;color:#dc2626;font-size:13px">불러오기 실패: ' + _esc(e.message || String(e)) + '</div>';
@@ -10035,14 +10052,114 @@ function ptWindowEnd(sessionDate){
   return d;
 }
 function ptWindowLabel(sessionDate){
+  if (!ptWinOn(sessionDate)) return '기한 없음(적용 꺼짐)';
   var e = ptWindowEnd(sessionDate);
   return e ? (String(sessionDate).slice(5).replace('-', '/') + ' ~ '
             + (e.getMonth() + 1) + '/' + e.getDate() + ' 23:59') : '';
+}
+/* ── 입력 기한 ON/OFF (2026-12-03) ──────────────────────────────
+   app_settings key 'pt_input_window' 한 줄:
+   { quarters: { 'YYYY-Qn': false }, sessions: { 'YYYY-MM-DD': false } }
+   꺼진 것만 저장하고 없으면 전부 켜짐(= 회차일+7일 규칙 그대로).
+   분기 OFF 면 그 분기 전 회차가 기한 없음, 분기 ON 이면 회차별 OFF 만 적용.
+   날짜 키라 분원별 회차 행이 달라도 한 번에 적용된다. 저장은 admin 만. */
+var _ptWin = { quarters: {}, sessions: {}, loaded: false, at: '' };
+async function ptWinLoad(){
+  try {
+    var r = await db.from('app_settings').select('value,updated_at').eq('key', 'pt_input_window').maybeSingle();
+    if (r.error) throw r.error;
+    var v = (r.data && r.data.value) || {};
+    _ptWin.quarters = (v.quarters && typeof v.quarters === 'object') ? v.quarters : {};
+    _ptWin.sessions = (v.sessions && typeof v.sessions === 'object') ? v.sessions : {};
+    _ptWin.at = r.data ? String(r.data.updated_at || '') : '';
+    _ptWin.loaded = true;
+  } catch(e) { console.warn('[ptWinLoad] 설정을 못 읽어 기본(전부 적용)으로 판정', e); }
+}
+/* 이 회차에 입력 기한이 적용되는가 */
+function ptWinOn(sessionDate){
+  var d = String(sessionDate || '');
+  if (_ptWin.sessions[d] === false) return false;
+  var q = ptQuarterMap()[d] || ptQuarterOf(d);
+  return _ptWin.quarters[q] !== false;
+}
+/* 메타 줄 안내: 이 분기에서 꺼진 것 */
+function ptWinNote(q, dates){
+  if (_ptWin.quarters[q] === false) return ' · ⏱ 입력 기한 꺼짐(분기 전체)';
+  var off = (dates || []).filter(function(d){ return _ptWin.sessions[d] === false; });
+  return off.length ? (' · ⏱ 기한 꺼진 회차 ' + off.map(function(d){ return d.slice(5).replace('-', '/'); }).join(', ')) : '';
+}
+function ptWinOpen(){
+  if (!_wsIsAdmin()) { alert('입력 기한 설정은 관리자만 바꿀 수 있습니다.'); return; }
+  var sel = document.getElementById('pt-grid-quarter');
+  var q = sel ? sel.value : '';
+  if (!q) return;
+  var dates = ptQuarterDates(q);
+  var cache = _wsCacheBranch['potential'] || { common: {}, byBranch: {} };
+  var qon = _ptWin.quarters[q] !== false;
+  var t = document.getElementById('pt-win-title'); if (t) t.textContent = '— ' + ptQuarterLabel(q);
+  var h = '<label style="display:flex;align-items:center;gap:8px;padding:10px 12px;border:1.5px solid #fdba74;border-radius:10px;background:#fff7ed;font-weight:700;cursor:pointer">'
+        + '<input type="checkbox" id="pt-win-qon"' + (qon ? ' checked' : '') + ' onchange="ptWinQToggle()" style="width:16px;height:16px;accent-color:#9a3412">'
+        + '이 분기 입력 기한 적용 <span style="font-weight:500;color:#6b7280;font-size:12px">(끄면 아래 회차 전부 기한 없음)</span></label>'
+        + '<div style="font-size:11.5px;color:#6b7280;margin:10px 0 6px">회차별 적용 — 체크를 풀면 그 회차는 늦게 넣은 점수도 집계에 들어갑니다. 기한 = 회차일 ~ 7일 뒤 23:59</div>'
+        + '<div id="pt-win-list" style="display:flex;flex-direction:column;gap:4px">';
+  dates.forEach(function(d){
+    var row = cache.common[d];
+    if (!row) Object.keys(cache.byBranch || {}).some(function(b){ row = cache.byBranch[b] && cache.byBranch[b][d]; return !!row; });
+    var lb = wsRoundLabel('potential', row) || '';
+    var e = ptWindowEnd(d);
+    var on = _ptWin.sessions[d] !== false;
+    h += '<label style="display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid #e5e7eb;border-radius:8px;cursor:pointer">'
+       + '<input type="checkbox" class="pt-win-s" data-d="' + d + '"' + (on ? ' checked' : '') + ' style="width:15px;height:15px;accent-color:#9a3412">'
+       + '<span style="font-weight:700;min-width:60px">' + d.slice(5).replace('-', '/') + '</span>'
+       + '<span style="color:#374151;min-width:90px">' + _esc(lb) + '</span>'
+       + '<span style="color:#9ca3af;font-size:11.5px">~ ' + (e ? ((e.getMonth() + 1) + '/' + e.getDate() + ' 23:59') : '') + '</span></label>';
+  });
+  h += '</div>';
+  var body = document.getElementById('pt-win-body'); if (body) body.innerHTML = h;
+  var n = document.getElementById('pt-win-note');
+  if (n) n.textContent = _ptWin.at ? ('마지막 저장 ' + _ptWin.at.slice(0, 16).replace('T', ' ')) : '아직 저장된 설정 없음(전부 적용)';
+  ptWinQToggle();
+  openModal('ptWin');
+}
+function ptWinQToggle(){
+  var qon = !!(document.getElementById('pt-win-qon') || {}).checked;
+  var list = document.getElementById('pt-win-list');
+  if (list) { list.style.opacity = qon ? '1' : '.45'; list.style.pointerEvents = qon ? '' : 'none'; }
+}
+async function ptWinSave(){
+  if (!_wsIsAdmin()) return;
+  var sel = document.getElementById('pt-grid-quarter');
+  var q = sel ? sel.value : '';
+  if (!q) return;
+  var quarters = {}, sessions = {};
+  Object.keys(_ptWin.quarters).forEach(function(k){ if (_ptWin.quarters[k] === false) quarters[k] = false; });
+  Object.keys(_ptWin.sessions).forEach(function(k){ if (_ptWin.sessions[k] === false) sessions[k] = false; });
+  var qon = !!(document.getElementById('pt-win-qon') || {}).checked;
+  if (qon) delete quarters[q]; else quarters[q] = false;
+  Array.prototype.forEach.call(document.querySelectorAll('#pt-win-list .pt-win-s'), function(cb){
+    var d = cb.getAttribute('data-d');
+    if (cb.checked) delete sessions[d]; else sessions[d] = false;
+  });
+  var btn = document.getElementById('pt-win-save');
+  if (btn) { btn.disabled = true; btn.textContent = '저장 중…'; }
+  try {
+    var r = await db.from('app_settings').upsert({ key: 'pt_input_window', value: { quarters: quarters, sessions: sessions },
+      updated_at: new Date().toISOString(), updated_by: currentUser ? currentUser.id : null }, { onConflict: 'key' });
+    if (r.error) throw r.error;
+    _ptWin.quarters = quarters; _ptWin.sessions = sessions; _ptWin.at = new Date().toISOString();
+    closeModal('ptWin');
+    await ptGridReload();
+  } catch(e) {
+    alert('저장 실패: ' + (e.message || e));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '저장'; }
+  }
 }
 /* 이 기록의 점수가 '기간을 넘겨 입력된' 것인가 */
 function ptScoreLate(r){
   if (!r || r.score === null || r.score === undefined) return false;
   if (!r.score_at) return false;
+  if (!ptWinOn(r.session_date)) return false;   // 분기·회차 기한 적용이 꺼져 있으면 늦은 것으로 보지 않는다
   var end = ptWindowEnd(r.session_date);
   return !!(end && new Date(r.score_at) > end);
 }
@@ -10388,6 +10505,8 @@ async function ptQuarterPrep(q){
 async function ptGridOpen(){
   if (!_ptGridCanView()) { alert('점수표를 볼 수 있는 계정이 아닙니다.'); return; }
   try { await wsLoadSessions('potential'); } catch(e) { console.error('[ptGridOpen]', e); }
+  await ptWinLoad();
+  var _wb = document.getElementById('pt-win-btn'); if (_wb) _wb.style.display = _wsIsAdmin() ? '' : 'none';
   _ptQCache = {};   // ⚠ 회차관리에서 휴강·분기를 바꿨을 수 있다
   if (typeof closeModal === 'function') closeModal('ptRank');
   var q = ptQuarterFillSelect('pt-grid-quarter');
@@ -10413,7 +10532,7 @@ async function ptGridReload(){
     if (!P) { box.innerHTML = '<div style="text-align:center;padding:40px;color:#9ca3af;font-size:13px">이 분기에 등록된 회차가 없습니다.</div>'; return; }
     ptGridFillFilters();
     ptGridRender();
-    if (meta) meta.textContent = '회차 ' + P.dates.length + '개 · 학생 ' + _ptGridData.rows.length + '명';
+    if (meta) meta.textContent = '회차 ' + P.dates.length + '개 · 학생 ' + _ptGridData.rows.length + '명' + ptWinNote(q, P.dates);
   } catch(e) {
     console.error('[ptGridReload]', e);
     box.innerHTML = '<div style="text-align:center;padding:40px;color:#dc2626;font-size:13px">불러오기 실패: ' + _esc(e.message || String(e)) + '</div>';
