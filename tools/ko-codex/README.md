@@ -61,6 +61,14 @@ SQL 설치 전에는 등록·학생 응시가 작동하지 않습니다. 스캔 
 - 협업 경계: N제 클라이언트는 `assets/naje-codex.js`, 처리기는 `tools/ko-codex/naje_pipeline.py`. `nje.html`에는 스크립트 연결·도움말·버전 표시 및 원본 번호로 정답 매칭/정답 텍스트 안전 표시만 변경합니다. 국어 추출 경로는 그대로 두고 bridge에 N제 작업 종류만 추가했습니다.
 - 검증: `python -m unittest discover -s tools/ko-codex -p 'test_*.py'`, `node tools/ko-codex/test_connection.cjs`, jsdom이 있는 환경에서 `node tools/ko-codex/test_naje_ui.cjs`.
 
+## 포텐셜 시험지 Codex (2026-12-04)
+
+- `bety-admin.html` 🎯 포텐셜 탭 → 회차·학년 선택 → PDF 가져오기(Codex) → 표에서 정답·배점·단원·영역·해설 영상 확인 → `정답·문항 저장`. 저장 전에는 DB·Storage 를 바꾸지 않습니다.
+- `/jobs?kind=potential` (`potential_pipeline.py`): 글자 레이어가 있는 포텐셜 시험지(학년별 1장, 2단, 머리말 `N｜[Potential B] [10.8점]` / `[Potential 공통] [A 12.6점 / B 14점]`)에서 문항 12개의 영역 이미지·배점·채점표(단원·행동영역)·해설 QR(zxing 디코드)을 **텍스트로** 읽고, 빠른답지에서 글자로 읽히지 않는 **수식 정답(π·분수·단위)만 Codex 비전**으로 읽습니다(한 번 호출). 글자 정답과 Codex 정답이 다르면 issues 로 알립니다. 정답 추측은 하지 않습니다.
+- 처리기는 `potential_pipeline.py` 가 있으면 `/health` capabilities 에 `potential` 을 넣습니다. **기존 처리기를 종료하고 다시 시작**해야 새 종류를 받습니다.
+- 브라우저: `assets/pt-codex.js`(연결·작업 폴링·결과 검증), `assets/pt-register.js`(표 편집·Storage `bety-exam/pt/<회차>/<학년>/<번호>.jpg` 업로드·`pt_omr_save_answers`·`potential_question_meta` upsert·제출 현황), `assets/pt-eval.js`(정답 수치 평가 — 학생 제출도 같은 평가기). SQL: `migrations/20261204_potential_omr.sql` + `20261205_potential_omr_images.sql`.
+- 검증: `python -m unittest discover -s tools/ko-codex -p 'test_potential.py'`(합성 PDF), 실제 중1 12월 1회 시험지 12/12 문항·정답 12/12(글자 5 + Codex 7) 실측.
+
 ## 내신분석표 Codex (2026-10-15)
 
 - `index.html`의 입력 → PDF → 범위 인식 → 문항표 검수 → 총평 생성 → 저장 흐름을 유지합니다. 모달 상단에서 Codex 연결을 허용한 뒤 기존 분석 시작/총평 생성 버튼을 사용합니다. 내신분석의 세 AI 호출은 모두 로컬 Codex로 처리하며 Gemini에 자동 재전송하지 않습니다.

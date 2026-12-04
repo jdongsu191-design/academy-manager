@@ -27,7 +27,7 @@ class ExclusiveServer(ThreadingHTTPServer):
 def run_server(origin, root, codex, port=8765):
     # A main checkout may install just the exam worker, without preview-only parsers.
     here = Path(__file__).parent
-    kinds = [name for name, module in [('korean','pipeline.py'), ('english','english_pipeline.py'), ('naje','naje_pipeline.py'), ('exam','exam_pipeline.py'), ('source','source_pipeline.py')]
+    kinds = [name for name, module in [('korean','pipeline.py'), ('english','english_pipeline.py'), ('naje','naje_pipeline.py'), ('potential','potential_pipeline.py'), ('exam','exam_pipeline.py'), ('source','source_pipeline.py')]
              if (here/module).exists()]
     capabilities = kinds + (['exam-hwp'] if 'exam' in kinds and (here/'hwp_convert.py').exists() else [])
     parts = urlsplit(origin)
@@ -66,6 +66,9 @@ def run_server(origin, root, codex, port=8765):
             elif kind == 'naje':
                 from naje_pipeline import extract_naje
                 result = extract_naje(pdf,folder,codex,progress)
+            elif kind == 'potential':
+                from potential_pipeline import extract_potential
+                result = extract_potential(pdf,folder,codex,progress)
             else:
                 from pipeline import extract, review
                 result = extract(pdf,lo,hi)
