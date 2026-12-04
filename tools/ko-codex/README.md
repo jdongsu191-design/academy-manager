@@ -69,6 +69,8 @@ SQL 설치 전에는 등록·학생 응시가 작동하지 않습니다. 스캔 
 - 브라우저: `assets/pt-codex.js`(연결·작업 폴링·결과 검증), `assets/pt-register.js`(표 편집·Storage `bety-exam/pt/<회차>/<학년>/<번호>.jpg` 업로드·`pt_omr_save_answers`·`potential_question_meta` upsert·제출 현황), `assets/pt-eval.js`(정답 수치 평가 — 학생 제출도 같은 평가기). SQL: `migrations/20261204_potential_omr.sql` + `20261205_potential_omr_images.sql`.
 - 검증: `python -m unittest discover -s tools/ko-codex -p 'test_potential.py'`(합성 PDF), 실제 중1 12월 1회 시험지 12/12 문항·정답 12/12(글자 5 + Codex 7) 실측.
 
+- **해설 QR 제거(12/04)**: 문항 그림에 QR 이 들어가면 학생이 답 입력 중 해설을 볼 수 있다. `problem_rect` 가 같은 높이에 글자가 없으면 QR 위에서 자르고, 글자가 옆에 있으면 `problem_picture` 가 QR 자리를 흰색으로 지운다(`pix.set_rect`, clip pixmap 은 원점이 `pix.x/pix.y`). QR 디코드(`qrUrl`)는 그대로 PDF 에서 읽는다.
+
 ## 내신분석표 Codex (2026-10-15)
 
 - `index.html`의 입력 → PDF → 범위 인식 → 문항표 검수 → 총평 생성 → 저장 흐름을 유지합니다. 모달 상단에서 Codex 연결을 허용한 뒤 기존 분석 시작/총평 생성 버튼을 사용합니다. 내신분석의 세 AI 호출은 모두 로컬 Codex로 처리하며 Gemini에 자동 재전송하지 않습니다.

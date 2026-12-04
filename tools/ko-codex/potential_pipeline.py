@@ -133,7 +133,11 @@ def problem_rect(page, item, next_head_y):
             if qr is None or r.y1 > qr.y1:
                 qr = r
     if qr is not None:
-        bottom = min(bottom, qr.y1 + 6)
+        # QR 은 학생 화면에 보이면 안 된다(해설 영상). 같은 높이에 글자가 없으면 QR 위에서 자르고,
+        # 글자·그림이 옆에 있으면 아래까지 두되 build_result 가 QR 자리를 흰색으로 지운다
+        beside = [w for w in page.get_text('words')
+                  if x0 <= w[0] and w[2] <= x1 and w[3] > qr.y0 - 2 and w[1] < qr.y1 + 2 and w[2] <= qr.x0 - 2]
+        bottom = min(bottom, (qr.y1 + 6) if beside else (qr.y0 - 4))
     # 글자 상자가 경계에 걸치면 넓힌다(루트·분수는 잉크가 상자 밖으로 나간다)
     crop = pymupdf.Rect(x0, top, x1, bottom)
     for w in page.get_text('words'):
@@ -142,6 +146,20 @@ def problem_rect(page, item, next_head_y):
             crop |= box + (-2, -2, 2, 2)
     crop.x0, crop.x1 = max(crop.x0, x0), min(crop.x1, x1)   # 세로만 넓힌다 — 옆 단 글자를 끌어오지 않도록
     return crop & page.rect, qr
+
+
+def problem_picture(page, crop, qr, scale=2.5):
+    """문항 그림. 잘린 범위 안에 QR 이 남아 있으면 그 자리를 흰색으로 지운다(학생이 해설 QR 을 찍지 못하게)."""
+    pix = picture(page, crop, scale)
+    if qr is not None:
+        hole = (qr + (-3, -3, 3, 3)) & crop
+        if not hole.is_empty:
+            # clip 으로 만든 pixmap 은 원점(pix.x, pix.y)이 0 이 아니다 — set_rect 는 그 좌표계를 쓴다
+            ir = pymupdf.IRect(pix.x + int((hole.x0 - crop.x0) * scale), pix.y + int((hole.y0 - crop.y0) * scale),
+                               pix.x + int((hole.x1 - crop.x0) * scale) + 1, pix.y + int((hole.y1 - crop.y0) * scale) + 1) & pix.irect
+            if not pix.set_rect(ir, (255, 255, 255)):
+                raise ValueError('QR 지우기 실패')
+    return pix
 
 
 def text_answers(doc):
@@ -266,7 +284,7 @@ def build_result(doc, found, rubric, answers, source_hash, codex_answers=None, i
         problems.append({'number': n, 'pageNum': item['pageNum'], 'level': item['level'],
                          'points_a': pa, 'points_b': pb, 'unit': rb.get('unit', ''), 'area': rb.get('area', ''),
                          'answer': answer, 'answerSource': source, 'answerNote': cx.get('note', ''),
-                         'qrUrl': qr_url, 'dataUrl': data_url(picture(page, crop, 2.5)),
+                         'qrUrl': qr_url, 'dataUrl': data_url(problem_picture(page, crop, qr)),
                          'rect': [round(v, 1) for v in (crop.x0, crop.y0, crop.x1, crop.y1)]})
     grade, label = title_info(doc)
     return {'kind': 'potential', 'sourceHash': source_hash, 'grade': grade, 'label': label, 'pages': len(doc),

@@ -46,6 +46,27 @@ class PotentialTests(unittest.TestCase):
         self.assertEqual((found[5]['level'], found[5]['points_a'], found[5]['points_b']), ('common', 12.6, 14.0))
         self.assertFalse(found[1]['right']); self.assertTrue(found[5]['right'])
 
+    def test_qr_cut_or_whited_out(self):
+        """해설 QR 은 학생 화면에 나오면 안 된다 — 홀로 있으면 그 위에서 자르고, 글자가 옆에 있으면 흰색으로 지운다."""
+        found = pp.find_problems(self.doc); page = self.doc[3]
+        crop, qr = pp.problem_rect(page, found[1], None)
+        self.assertLess(crop.y1, qr.y0)                       # QR 위에서 잘림
+        pg = self.doc.new_page(width=595, height=841)
+        pg.insert_text((30, 160), '1｜[Potential B] [10.8점]', fontname='korea', fontsize=11)
+        pg.insert_text((30, 380), '그림 옆 글자', fontname='korea', fontsize=9)
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 450, 450), False); pix.clear_with(0)
+        pg.insert_image(pymupdf.Rect(202, 341, 272, 411), pixmap=pix)
+        head = [pymupdf.Rect(b[:4]) for b in pg.get_text('blocks') if b[4].startswith('1｜')][0]
+        item = {'pageNum': 6, 'level': 'B', 'points_a': None, 'points_b': 10.8, 'head': head, 'right': False}
+        crop, qr = pp.problem_rect(pg, item, None)
+        self.assertGreaterEqual(crop.y1, qr.y1)               # 글자가 옆에 있어 QR 아래까지 둠
+        out = pp.problem_picture(pg, crop, qr)
+        s = 2.5
+        qr_px = [out.pixel(x, y) for x in range(int((qr.x0-crop.x0)*s), int((qr.x1-crop.x0)*s)) for y in range(int((qr.y0-crop.y0)*s), int((qr.y1-crop.y0)*s))]
+        self.assertTrue(all(px[0] > 200 for px in qr_px))      # QR 자리는 전부 흰색
+        txt_px = [out.pixel(x, y) for x in range(int((30-crop.x0)*s), int((90-crop.x0)*s)) for y in range(int((371-crop.y0)*s), int((381-crop.y0)*s))]
+        self.assertTrue(any(px[0] < 128 for px in txt_px))     # 옆 글자는 남아 있음
+
     def test_points_parse(self):
         self.assertEqual(pp.parse_points('[A 9.5점 / B 13점]'), (9.5, 13.0))
         self.assertEqual(pp.parse_points('14점'), (None, 14.0))
