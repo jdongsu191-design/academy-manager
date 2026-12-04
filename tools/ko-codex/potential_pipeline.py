@@ -82,12 +82,20 @@ def parse_rubric(doc):
 
 
 def columns(page):
-    """2단 경계(쪽 너비의 절반). 오른쪽 단 머리말은 경계보다 조금 왼쪽(296/595)에서 시작하므로 판정은 45% 기준."""
-    return page.rect.width / 2
+    """Prefer the long vertical divider, not the physical page midpoint."""
+    candidates = []
+    for drawing in page.get_drawings():
+        for item in drawing['items']:
+            if item[0] != 'l':
+                continue
+            a, b = item[1:3]
+            if abs(a.x-b.x) < 1 and abs(a.y-b.y) > page.rect.height * .45 and page.rect.width*.35 < a.x < page.rect.width*.65:
+                candidates.append((abs(a.y-b.y), (a.x+b.x)/2))
+    return max(candidates)[1] if candidates else page.rect.width/2-4
 
 
 def is_right(page, x):
-    return x > page.rect.width * 0.45
+    return x > columns(page)
 
 
 def find_problems(doc):
@@ -124,7 +132,7 @@ def problem_rect(page, item, next_head_y):
     """같은 단에서 머리말 위 ~ (그 문항의 QR 아래 또는 다음 머리말 위 또는 쪽 아래 여백) 까지."""
     mid = columns(page)
     # 왼쪽 단 글은 ~290, 오른쪽 단 글은 296 에서 시작(595pt 쪽) — 경계는 단 사이 홈(mid-4)으로 두고 가로는 넘기지 않는다
-    x0, x1 = (mid - 4, page.rect.width - 14) if item['right'] else (14, mid - 4)
+    x0, x1 = (mid + 1, page.rect.width - 14) if item['right'] else (14, mid - 1)
     top = item['head'].y0 - 6
     bottom = next_head_y - 6 if next_head_y else page.rect.height - 70   # 하단 쪽번호·띠 제외
     qr = None
@@ -137,7 +145,16 @@ def problem_rect(page, item, next_head_y):
         # 글자·그림이 옆에 있으면 아래까지 두되 build_result 가 QR 자리를 흰색으로 지운다
         beside = [w for w in page.get_text('words')
                   if x0 <= w[0] and w[2] <= x1 and w[3] > qr.y0 - 2 and w[1] < qr.y1 + 2 and w[2] <= qr.x0 - 2]
-        bottom = min(bottom, (qr.y1 + 6) if beside else (qr.y0 - 4))
+        # Preserve raster and vector diagrams alongside the QR, even without labels.
+        graphics = [pymupdf.Rect(i['bbox']) for i in page.get_image_info()
+                    if pymupdf.Rect(i['bbox']) != qr]
+        graphics += [d['rect'] for d in page.get_drawings()
+                     if d['rect'].width > 2 and d['rect'].height > 2]
+        neighbors = [r for r in graphics if x0 <= r.x0 and r.x1 <= x1
+                     and top <= r.y0 < qr.y1 and r.y1 > qr.y0-4
+                     and not r.intersects(qr) and r.y1 < bottom]
+        content_bottom = max([w[3] for w in beside]+[r.y1 for r in neighbors], default=0)
+        bottom = min(bottom, max(qr.y1, content_bottom)+6 if beside or neighbors else qr.y0-4)
     # 글자 상자가 경계에 걸치면 넓힌다(루트·분수는 잉크가 상자 밖으로 나간다)
     crop = pymupdf.Rect(x0, top, x1, bottom)
     for w in page.get_text('words'):
