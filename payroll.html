@@ -155,6 +155,14 @@
   .modebar.mgr select{padding:5px 9px;border:1px solid var(--line);border-radius:7px;font-size:13px;background:#fff}
   .modebar.mgr .modehint{color:var(--mut);font-size:12px}
   .modebar.viewer{background:#fef9c3;color:#854d0e;font-weight:600}
+  /* 저장 상태 표시 (2026-12-06) */
+  table.wl .tinput.saving,table.wl .memoinput.saving{border-style:dashed;border-color:#94a3b8}
+  table.wl .tinput.saved,table.wl .memoinput.saved{border-color:#16a34a;box-shadow:0 0 0 2px #dcfce7}
+  table.wl .tinput.fail,table.wl .memoinput.fail{border-color:#dc2626;background:#fef2f2;box-shadow:0 0 0 2px #fecaca}
+  #savebar{display:none;position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:9000;background:#7f1d1d;color:#fff;font-size:13px;font-weight:700;padding:10px 14px;border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.25);align-items:center;gap:10px;max-width:92vw}
+  #savebar.show{display:flex}
+  #savebar button{font:inherit;font-size:12px;border:1px solid rgba(255,255,255,.6);background:transparent;color:#fff;border-radius:7px;padding:4px 9px;cursor:pointer}
+  #savebar button:hover{background:rgba(255,255,255,.15)}
   .hidepay .rates{display:none}
   .hidepay .summary .scard.gross{display:none}
   .logoutbtn{margin-left:auto}
@@ -186,6 +194,7 @@
   <span class="sp">관리자 · 알바 급여 관리</span>
   <button class="btn gho logoutbtn" id="logoutBtn" style="display:none" onclick="staffLogout()">로그아웃</button>
 </header>
+<div id="savebar" role="alert"><span id="savebar_msg"></span><button type="button" onclick="retryFailedSaves()">다시 시도</button><button type="button" onclick="hideSaveBar()">닫기</button></div>
 
 <main>
   <!-- 좌: 알바 목록 -->
@@ -347,7 +356,8 @@
 <script>
 const SB_URL='https://qtpftloyumtffvgurvqv.supabase.co';
 const SB_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF0cGZ0bG95dW10ZmZ2Z3VydnF2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ2MDU2NDksImV4cCI6MjA5MDE4MTY0OX0.5rssFIhLWTzVp_FPpsJnlKsdl_SpnSHX1bzuXixnOos';
-const sb=supabase.createClient(SB_URL, SB_KEY);
+// keepalive: 탭을 닫거나 앱을 전환하는 순간 나가는 저장 요청이 끊기지 않게 (2026-12-06)
+const sb=supabase.createClient(SB_URL, SB_KEY, {global:{fetch:function(u,o){ return fetch(u, Object.assign({}, o||{}, {keepalive:true})); }}});
 /* ============================================================
    MOCK DB  —  실제 Supabase 테이블(pt_staff / pt_rate / pt_log)과
    동일한 형태. 연동 단계에서 이 객체만 Supabase 호출로 교체.
@@ -375,7 +385,12 @@ async function loadAll(){
   var mt = await sb.from('pt_mentoring').select('*');
   var mtr = await sb.from('pt_mentoring_rate').select('*');
   var err = (st.error||ra.error||lo.error||br.error||mt.error||mtr.error);
-  if(err){ alert('데이터 로드 실패: '+(err.message||err)); return; }
+  if(err){
+    LOAD_OK=false;   // 불완전한 캐시로 저장하면 다른 칸을 지울 수 있어 입력을 잠근다
+    showSaveBar('데이터를 불러오지 못해 입력이 잠겼습니다. 새로고침 후 다시 시도하세요. ('+(err.message||err)+')', false);
+    alert('데이터 로드 실패: '+(err.message||err)); return;
+  }
+  LOAD_OK=true;
   DB.staff = st.data || [];
   DB.rates = (ra.data||[]).map(function(r){ return {staff_id:r.staff_id, ym:r.ym, rn:r.rate_normal, rm:r.rate_mentoring}; });
   DB.logs  = (lo.data||[]).map(function(l){ return {staff_id:l.staff_id, date:l.work_date, n_in:l.n_in, n_out:l.n_out, m_in:l.m_in, m_out:l.m_out, memo_n:l.memo_n, memo_m:l.memo_m}; });
@@ -458,13 +473,52 @@ function logOf(staffId, dateStr){
 function adminUI(){ return APP_MODE==='admin' || !!MGR_BRANCH; }
 // [권한] 현재 사용자가 지정 알바의 근무기록을 편집할 수 있는지 (중앙 권한판정)
 function canEditStaff(staffId){
+  if(!LOAD_OK) return false;                             // 로드 실패 상태: 전부 읽기 전용
   if(APP_MODE==='admin') return true;                    // 관리자: 전체 가능
   if(STAFF_ROLE==='inputter') return staffId===LOGIN_STAFF;  // 본인입력: 본인만
   if(STAFF_ROLE==='manager'){ var _s=staffById(staffId); return !!(_s && _s.branch_id===LOGIN_BRANCH); } // 위임입력자: 자기 분원만
   return false;                                          // 조회전용: 편집 불가
 }
-async function upsertLog(staffId, dateStr, field, val){
-  if(!canEditStaff(staffId)) return;   // 권한 없는 편집 차단 (조회자·타분원)
+/* ===== 근무기록 저장 (2026-12-06 안정화) =====
+   · 바뀐 칸만 update — 캐시에 없는 행은 그 칸만 insert. (옛 upsert 는 캐시 기준 6칸을 통째로 보내
+     캐시가 불완전하면 DB의 다른 칸을 null 로 덮었다)
+   · 같은 날짜의 저장은 직렬 큐로 순서 보장, 실패 시 3회 재시도 후 칸 빨간 표시 + 하단 띠
+   · 저장 뒤 DB 값을 받아 캐시·화면과 대조, 어긋나면 DB 값으로 교정(그 칸에 입력 대기 중이면 건너뜀) */
+var LOAD_OK=false;
+var SAVE_Q={};        // 'staff|date' -> Promise 체인
+var SAVE_PENDING={};  // 'staff|date|field' -> {staffId,date,field,el,timer}
+var SAVE_FAILED={};   // 'staff|date|field' -> {staffId,date,field,val}
+var LOG_FIELDS=['n_in','n_out','m_in','m_out','memo_n','memo_m'];
+function _mark(el, cls){
+  if(!el || !el.isConnected) return;
+  el.classList.remove('saving','saved','fail');
+  if(cls) el.classList.add(cls);
+  if(cls==='saved') setTimeout(function(){ el.classList.remove('saved'); }, 1500);
+}
+function showSaveBar(msg, canRetry){
+  var b=document.getElementById('savebar'); if(!b) return;
+  document.getElementById('savebar_msg').textContent=msg;
+  b.querySelector('button').style.display = canRetry ? '' : 'none';
+  b.classList.add('show');
+}
+function hideSaveBar(){ var b=document.getElementById('savebar'); if(b) b.classList.remove('show'); }
+function _failCount(){ return Object.keys(SAVE_FAILED).length; }
+function _refreshFailBar(){
+  var n=_failCount();
+  if(n) showSaveBar('근무 기록 '+n+'건이 저장되지 않았습니다. 빨간 칸을 확인하고 다시 시도하세요.', true);
+  else if(LOAD_OK) hideSaveBar();
+}
+function retryFailedSaves(){
+  var items=Object.keys(SAVE_FAILED).map(function(k){ return SAVE_FAILED[k]; });
+  SAVE_FAILED={};
+  items.forEach(function(it){
+    var el=document.querySelector('[data-d="'+it.date+'"][data-f="'+it.field+'"]');
+    _enqueueSave(it.staffId, it.date, it.field, it.val, (SEL===it.staffId)?el:null);
+  });
+  _refreshFailBar();
+}
+function upsertLog(staffId, dateStr, field, val, el){
+  if(!canEditStaff(staffId)) return;   // 권한 없는 편집 차단 (조회자·타분원·로드 실패)
   var l = logOf(staffId, dateStr);
   if(!l){
     if(!val) return;
@@ -472,13 +526,81 @@ async function upsertLog(staffId, dateStr, field, val){
     DB.logs.push(l);
   }
   l[field] = val || undefined;   // 캐시 즉시 반영(렌더는 이 값 사용)
-  var payload = {staff_id:staffId, work_date:dateStr};
-  ['n_in','n_out','m_in','m_out','memo_n','memo_m'].forEach(function(k){ payload[k] = l[k] || null; });
-  var up = await sb.from('pt_log').upsert(payload, {onConflict:'staff_id,work_date'});
-  if(up.error) console.warn('근무 저장 실패:', up.error.message);
+  _enqueueSave(staffId, dateStr, field, val||null, el);
 }
+function _enqueueSave(staffId, dateStr, field, val, el){
+  var key=staffId+'|'+dateStr;
+  _mark(el,'saving');
+  var run=function(){ return _saveField(staffId, dateStr, field, val, el); };
+  SAVE_Q[key]=(SAVE_Q[key]||Promise.resolve()).then(run, run);
+}
+async function _saveField(staffId, dateStr, field, val, el){
+  var row=null, lastErr=null;
+  for(var attempt=0; attempt<3 && !row; attempt++){
+    if(attempt) await new Promise(function(r){ setTimeout(r, 700*attempt); });
+    try{
+      var patch={}; patch[field]=val;
+      var up=await sb.from('pt_log').update(patch).eq('staff_id',staffId).eq('work_date',dateStr).select('*');
+      if(up.error){ lastErr=up.error; continue; }
+      if(up.data && up.data.length){ row=up.data[0]; break; }
+      if(val===null){ row={__none:true}; break; }   // 없는 행의 빈 칸: 만들 것 없음
+      var ins={staff_id:staffId, work_date:dateStr}; ins[field]=val;
+      var ir=await sb.from('pt_log').insert(ins).select('*');
+      if(ir.error){ lastErr=ir.error; if(ir.error.code==='23505') continue; /* 동시 생성 → 다음 시도에서 update */ else continue; }
+      if(ir.data && ir.data.length){ row=ir.data[0]; break; }
+      lastErr={message:'응답 없음'};
+    }catch(e){ lastErr={message:String(e)}; }
+  }
+  var fkey=staffId+'|'+dateStr+'|'+field;
+  if(!row){
+    console.warn('근무 저장 실패:', lastErr && lastErr.message);
+    SAVE_FAILED[fkey]={staffId:staffId, date:dateStr, field:field, val:val};
+    _mark(el,'fail'); _refreshFailBar(); return;
+  }
+  delete SAVE_FAILED[fkey]; _refreshFailBar();
+  _mark(el,'saved');
+  if(row.__none) return;
+  // DB 값과 캐시 대조 → 어긋나면 DB 기준으로 교정 (입력 대기 중인 칸은 건너뜀)
+  var l=logOf(staffId, dateStr), changed=false;
+  if(!l){ l={staff_id:staffId, date:dateStr}; DB.logs.push(l); }
+  LOG_FIELDS.forEach(function(k){
+    if(SAVE_PENDING[staffId+'|'+dateStr+'|'+k]) return;
+    var dbv=row[k]||undefined, cv=l[k]||undefined;
+    if(dbv!==cv){
+      l[k]=dbv; changed=true;
+      if(SEL===staffId){ var inp=document.querySelector('[data-d="'+dateStr+'"][data-f="'+k+'"]'); if(inp && document.activeElement!==inp) inp.value=dbv||''; }
+    }
+  });
+  if(changed && SEL===staffId){ updateRowDur(dateStr); updateSummary(); }
+}
+/* 입력 즉시 저장: 타이핑 멈춘 뒤 0.6초, 칸을 떠날 때·탭을 숨길 때·페이지를 떠날 때는 즉시 */
+function scheduleSave(el){
+  if(!SEL) return;
+  var ds=el.getAttribute('data-d'), f=el.getAttribute('data-f'), key=SEL+'|'+ds+'|'+f;
+  var p=SAVE_PENDING[key]; if(p) clearTimeout(p.timer);
+  SAVE_PENDING[key]={staffId:SEL, date:ds, field:f, el:el, timer:setTimeout(function(){ commitSave(key); }, 600)};
+}
+function commitSave(key){
+  var p=SAVE_PENDING[key]; if(!p) return;
+  clearTimeout(p.timer); delete SAVE_PENDING[key];
+  var el=p.el, v;
+  if(el.classList.contains('tinput')){
+    if(el.value.trim()!=='' && parseTimeLoose(el.value)==null) return;   // 형식 오류는 저장하지 않음(빨간 표시만)
+    v=normTime(el.value);
+  } else v=el.value;
+  var l=logOf(p.staffId, p.date);
+  var cur=(l && l[p.field])||'';
+  if((v||'')===cur) return;
+  upsertLog(p.staffId, p.date, p.field, v, el);
+  if(SEL===p.staffId){ updateRowDur(p.date); updateSummary(); }
+}
+function flushPendingSaves(){ Object.keys(SAVE_PENDING).forEach(commitSave); }
+function waitSaves(){ var q=Object.keys(SAVE_Q).map(function(k){ return SAVE_Q[k]; }); return Promise.all(q).catch(function(){}); }
+document.addEventListener('visibilitychange', function(){ if(document.visibilityState==='hidden') flushPendingSaves(); });
+window.addEventListener('pagehide', flushPendingSaves);
+window.addEventListener('beforeunload', flushPendingSaves);
 function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
-function onMemoChange(inp){ upsertLog(SEL, inp.getAttribute('data-d'), inp.getAttribute('data-f'), inp.value); }
+function onMemoChange(inp){ scheduleSave(inp); commitSave(SEL+'|'+inp.getAttribute('data-d')+'|'+inp.getAttribute('data-f')); }
 
 /* ============================================================
    상태 + 렌더
@@ -720,6 +842,7 @@ function enterAdminMode(id){
 }
 function staffLogout(){
   clearTimeout(idleTimer);
+  flushPendingSaves();   // 입력 중이던 칸을 먼저 저장 큐에 넣고(권한 판정은 현재 로그인 기준) 로그아웃
   LOGIN_STAFF=null; SEL=null; APP_MODE='staff'; STAFF_ROLE='inputter'; LOGIN_BRANCH=null; MGR_BRANCH=null; document.body.classList.remove('mgrmode');
   document.getElementById('logoutBtn').style.display='none';
   showStaffLogin();
@@ -731,7 +854,7 @@ function resetIdle(){
   if(APP_MODE!=='staff' || !LOGIN_STAFF) return;
   clearTimeout(idleTimer);
   idleTimer=setTimeout(function(){
-    if(APP_MODE==='staff' && LOGIN_STAFF){ alert('5분간 활동이 없어 로그아웃되었습니다.'); staffLogout(); }
+    if(APP_MODE==='staff' && LOGIN_STAFF){ flushPendingSaves(); waitSaves().then(function(){ alert('5분간 활동이 없어 로그아웃되었습니다.'); staffLogout(); }); }
   }, IDLE_MS);
 }
 function startIdleWatch(){
@@ -833,7 +956,7 @@ function renderDetail(){
           '<td class="mt">'+timeCell(ds,'m_out',l.m_out)+'</td>' +
           '<td class="mt dur dur-m '+(md?'':'z')+'">'+m2hm(md)+'</td>' : '') +
         (showMemo ?
-          '<td class="memo"><input class="memoinput" '+(canEditStaff(SEL)?'':'readonly ')+'data-d="'+ds+'" data-f="'+memoField+'" value="'+esc(l[memoField]||'')+'" onchange="onMemoChange(this)" placeholder="메모"></td>' : '') +
+          '<td class="memo"><input class="memoinput" '+(canEditStaff(SEL)?'':'readonly ')+'data-d="'+ds+'" data-f="'+memoField+'" value="'+esc(l[memoField]||'')+'" oninput="scheduleSave(this)" onchange="onMemoChange(this)" placeholder="메모"></td>' : '') +
       '</tr>';
   }
 
@@ -956,7 +1079,7 @@ function cellBadge(ds,field,val){
 function timeCell(ds, field, val){
   return '<div class="tcell">' +
     '<input class="tinput" '+(canEditStaff(SEL)?'':'readonly ')+'data-d="'+ds+'" data-f="'+field+'" value="'+(val||'')+'" ' +
-      'oninput="onTimeInput(this)" onchange="onTimeChange(this)" placeholder="--:--" maxlength="5" inputmode="numeric" autocomplete="off">' +
+      'oninput="onTimeInput(this);scheduleSave(this)" onchange="onTimeChange(this)" placeholder="--:--" maxlength="5" inputmode="numeric" autocomplete="off">' +
     '<span class="ampm">'+cellBadge(ds,field,val)+'</span>' +
   '</div>';
 }
@@ -979,7 +1102,7 @@ function onTimeInput(inp){
 function onTimeChange(inp){
   var v=normTime(inp.value); inp.value=v;
   var ds=inp.getAttribute('data-d'), f=inp.getAttribute('data-f');
-  upsertLog(SEL, ds, f, v);
+  scheduleSave(inp); commitSave(SEL+'|'+ds+'|'+f);   // 대기 중이던 디바운스를 거둬 즉시 저장(값 같으면 무시)
   onTimeInput(inp);
   if(f==='n_in' || f==='m_in'){
     var outEl=document.querySelector('.tinput[data-d="'+ds+'"][data-f="'+(f==='n_in'?'n_out':'m_out')+'"]');
