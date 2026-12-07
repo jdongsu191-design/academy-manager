@@ -10,12 +10,13 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 베티 OMR 관리 [v0.15-omrscan]</title>
+<title>BMAPS · 베티 OMR 관리 [v0.16-omrscan2]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+<script src="assets/omr-engine.js?v=6"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -259,6 +260,11 @@
   .subj button.on { background: #7c3aed; border-color: #7c3aed; color: #fff; }
   .sc-grades { display: inline-flex; gap: 6px; }
   .sc-grades .btn.on { background: #7c3aed; border-color: #7c3aed; color: #fff; }
+  .sc-tbl{font-size:12px;white-space:nowrap} .sc-tbl td,.sc-tbl th{padding:4px 7px;vertical-align:middle} .sc-tbl tr.pick{cursor:pointer} .sc-tbl tr.pick:hover td{background:#f8fafc}
+  .sc-tbl .ans{font-family:ui-monospace,Consolas,monospace;letter-spacing:1px} .sc-tbl .ans i{font-style:normal;color:#b45309} .sc-tbl .ans b{color:#dc2626}
+  .sc-tbl .st-ok{color:#15803d;font-weight:700} .sc-tbl .st-warn{color:#b45309;font-weight:700} .sc-tbl .st-bad{color:#dc2626;font-weight:700}
+  .sc-tbl .sc-code-in{width:92px;font-family:ui-monospace,Consolas,monospace;padding:2px 4px;font-size:12px}
+  .sc-prev td{background:#f8fafc;padding:8px} .sc-prev canvas{max-width:100%;border:1px solid #e2e8f0;border-radius:6px}
 
   /* ===== 국어 — 읽은 결과 미리보기 (시험지 모양) ===== */
   .ko-set { border: 1.5px solid #cbd5e1; border-radius: 12px; margin-bottom: 18px;
@@ -337,7 +343,7 @@
 
 <div class="ba-top">
   <span class="ba-title">📝 베티 OMR 관리</span>
-  <span class="ba-ver" id="ba-ver">v0.15-omrscan</span>
+  <span class="ba-ver" id="ba-ver">v0.16-omrscan2</span>
   <span class="ba-who" id="ba-who"></span>
   <button class="ba-back" onclick="location.href='index.html'">← BMAPS</button>
 </div>
@@ -859,7 +865,17 @@
       <span class="hint" id="sc-pdf-info">먼저 위에서 회차와 시험지를 고르세요</span>
     </div>
     <div id="sc-pdf-prev" style="margin-top:10px;display:none"><canvas id="sc-pdf-cv" style="max-width:420px;border:1px solid #e2e8f0;border-radius:8px"></canvas></div>
-    <div class="hint" style="margin-top:10px">다음 단계(쪽마다 인식 → 코드번호로 학생 찾기 → 검토 → 채점)는 준비 중입니다.</div>
+    <div class="row" style="align-items:center;gap:10px;margin-top:10px">
+      <button class="btn btn-primary" id="sc-run" onclick="scRecognize()" disabled>🔍 인식 시작</button>
+      <span class="hint" id="sc-run-info"></span>
+    </div>
+  </div>
+  <div class="card" id="sc-rev-card" style="display:none">
+    <div class="card-t">3️⃣ 인식 결과 검토
+      <span class="hint" id="sc-rev-sum"></span>
+    </div>
+    <div class="hint" style="margin-bottom:8px">코드번호를 못 읽은 쪽은 코드를 직접 넣고 [찾기] · 행을 누르면 인식된 답안지를 펼쳐 보여 줍니다 (초록 = 읽음 · 주황 = 애매 · 빨강 = 복수/무응답) · 채점 저장은 다음 단계</div>
+    <div style="overflow:auto"><table class="tbl sc-tbl" id="sc-rev"></table></div>
   </div>
 </div>
 
@@ -1204,7 +1220,7 @@ const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const { createClient } = supabase;
 const db = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-window.BETY_ADMIN_VERSION = 'v0.15-omrscan';
+window.BETY_ADMIN_VERSION = 'v0.16-omrscan2';
 console.log('BETY-ADMIN build:', window.BETY_ADMIN_VERSION);
 
 /* 레벨별 기본값 */
@@ -3461,7 +3477,7 @@ var _ko = { file:null, sets:[], imgs:[], busy:false, skipped:0, orphan:0, pdf:nu
 /* ── OMR 스캔 채점 탭: 분원 → 학년 → 회차 → 시험지 → PDF ──────────────────────
    회차 판정은 학생 화면과 같은 우선순위(분원+학년 → 분원 → 학년 → 공통). 데스크는 자기 분원(branch_ids, 없으면 branch_id)만,
    관리자는 전체 분원 중 고른다. 예비고 답안지는 1·2학년과 같은 양식이고 시험지는 전학년 → 1학년 순으로 붙인다. */
-var _sc = { branch:'', grade:'', date:'', exams:[], pdf:null, file:null, renderTask:null };
+var _sc = { branch:'', grade:'', date:'', exams:[], pdf:null, file:null, renderTask:null, forms:null, pages:[], students:{}, submitted:{}, running:false };
 function scMyBranches(){
   var u = _ba.user || {}; if(u.role === 'admin') return null;   /* null = 전체 */
   var ids = Array.isArray(u.branch_ids) && u.branch_ids.length ? u.branch_ids.slice() : (u.branch_id ? [u.branch_id] : []);
@@ -3513,6 +3529,7 @@ function scResetPdf(){
   var f = document.getElementById('sc-pdf'); f.value = ''; f.disabled = !(_sc.date && document.getElementById('sc-exam').value);
   document.getElementById('sc-pdf-info').textContent = f.disabled ? '먼저 위에서 회차와 시험지를 고르세요' : 'PDF 를 고르면 쪽수를 확인합니다';
   document.getElementById('sc-pdf-prev').style.display = 'none'; _sc.pdf = null; _sc.file = null;
+  document.getElementById('sc-run').disabled = true; document.getElementById('sc-run-info').textContent = ''; document.getElementById('sc-rev-card').style.display = 'none'; _sc.pages = [];
 }
 async function scOnSession(){
   _sc.date = document.getElementById('sc-session').value;
@@ -3557,7 +3574,173 @@ async function scOnPdf(input){
     var landscape = mmW > mmH;
     info.innerHTML = '<b>' + baEsc(file.name) + '</b> · ' + pdf.numPages + '쪽 · 첫 쪽 ' + Math.round(mmW) + '×' + Math.round(mmH) + 'mm'
       + (landscape ? '' : ' <span style="color:#b45309">(세로로 스캔됨 — 인식 때 자동으로 돌립니다)</span>');
+    document.getElementById('sc-run').disabled = false;
   } catch(e){ info.innerHTML = '<span style="color:#b91c1c">PDF 를 열지 못했습니다: ' + baEsc(e.message || e) + '</span>'; _sc.pdf = null; }
+}
+
+/* ── 쪽별 인식 → 코드번호로 학생 찾기 → 검토 표 ───────────────────────────────
+   쪽마다 pdf.js 로 긴 변 2400px 급으로 그려 OmrEngine 에 넘긴다(엔진 내부 측정 해상도와 같음). 양식은 학생 화면과 같은 규칙:
+   고3 → g3, 그 외 → g12c·g12 둘 다 돌려 snapMeanMm 작은 쪽. 학생은 users.student_code 로 찾고, 이미 제출한 학생은 표시만 한다(덮어쓰기 규칙은 추후). */
+function scFormKeys(){ return (_sc.grade === '3') ? ['g3'] : ['g12c', 'g12']; }
+async function scForms(){
+  if(_sc.forms) return _sc.forms;
+  var r = await fetch('assets/omr-forms.json?v=2'); if(!r.ok) throw new Error('양식 정보를 불러오지 못했습니다');
+  _sc.forms = await r.json(); return _sc.forms;
+}
+function scAnalyze(cv){
+  var keys = scFormKeys().filter(function(k){ return _sc.forms[k]; }), best = null, firstFail = null;
+  keys.forEach(function(k){
+    var res; try { res = OmrEngine.analyze(cv, _sc.forms[k], { pxPerMm: 3 }); } catch(e){ res = { ok:false, message: e.message || String(e) }; }
+    if(!res.ok){ if(!firstFail) firstFail = res; return; }
+    res.formKey = k;
+    if(!best || (res.quality.snapMeanMm || 0) < (best.quality.snapMeanMm || 0) - 0.3 || (Math.abs((res.quality.snapMeanMm || 0) - (best.quality.snapMeanMm || 0)) <= 0.3 && (res.quality.fitScore || 0) > (best.quality.fitScore || 0))) best = res;
+  });
+  return best || firstFail || { ok:false, message:'양식 정보가 없습니다' };
+}
+async function scRenderPage(n){
+  var page = await _sc.pdf.getPage(n), vp = page.getViewport({ scale: 1 });
+  var sc = 2400 / Math.max(vp.width, vp.height), vp2 = page.getViewport({ scale: sc });
+  var cv = document.createElement('canvas'); cv.width = Math.round(vp2.width); cv.height = Math.round(vp2.height);
+  var ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+  await page.render({ canvasContext: ctx, viewport: vp2, intent: 'print' }).promise;
+  page.cleanup();
+  return cv;
+}
+async function scRecognize(){
+  if(!_sc.pdf || _sc.running) return;
+  var info = document.getElementById('sc-run-info'), btn = document.getElementById('sc-run');
+  if(!document.getElementById('sc-exam').value){ alert('시험지를 먼저 고르세요 (이 회차에 시험지가 없으면 베티모의고사 탭에서 등록)'); return; }
+  _sc.running = true; btn.disabled = true; _sc.pages = []; _sc.students = {}; _sc.submitted = {};
+  document.getElementById('sc-rev-card').style.display = 'none';
+  try {
+    if(typeof OmrEngine === 'undefined') throw new Error('인식 엔진을 불러오지 못했습니다 (새로고침 후 다시)');
+    await scForms();
+    var N = _sc.pdf.numPages;
+    for(var n = 1; n <= N; n++){
+      info.textContent = n + ' / ' + N + ' 쪽 인식 중...';
+      await new Promise(function(r){ setTimeout(r, 20); });
+      var cv = await scRenderPage(n), res;
+      try { res = scAnalyze(cv); } catch(e){ res = { ok:false, message: e.message || String(e) }; }
+      var pg = { n:n, res:res, code: (res.ok && res.code && res.code.value) || '', codeRead: (res.ok && res.code && res.code.read) || '', student:null, examId:'', manual:false };
+      if(res.ok && res.quality && res.quality.warnings && res.quality.warnings.some(function(w){ return w.code === 'form'; })) pg.formWarn = true;
+      _sc.pages.push(pg);
+    }
+    info.textContent = '학생 찾는 중...';
+    await scLookup();
+    await scLoadSubmitted();
+    scAssignExams();
+    scRenderReview();
+    info.textContent = N + '쪽 인식 완료';
+  } catch(e){ info.innerHTML = '<span style="color:#b91c1c">오류: ' + baEsc(e.message || e) + '</span>'; }
+  finally { _sc.running = false; btn.disabled = !_sc.pdf; }
+}
+/* 코드번호 → users (없는 코드는 그대로 둠) */
+async function scLookup(codes){
+  codes = codes || _sc.pages.map(function(p){ return p.code; }).filter(function(c){ return c && !_sc.students[c]; });
+  codes = codes.filter(function(c, i){ return codes.indexOf(c) === i; });
+  if(!codes.length) return;
+  var r = await db.from('users').select('id,name,school,grade,school_level,branch_id,student_code,status,role,bety_elective').in('student_code', codes);
+  if(r.error) throw r.error;
+  (r.data || []).forEach(function(u){ _sc.students[u.student_code] = u; });
+  _sc.pages.forEach(function(p){ p.student = p.code ? (_sc.students[p.code] || null) : null; });
+}
+async function scLoadSubmitted(){
+  for(var i = 0; i < _sc.exams.length; i++){
+    var e = _sc.exams[i];
+    try {
+      var r = await db.rpc('bety_omr_list_submissions', { p_actor_id:_ba.user.id, p_exam_id:e.id });
+      (r.data || []).forEach(function(sb){ if((sb.status || 'submitted') !== 'in_progress') _sc.submitted[e.id + ':' + sb.student_id] = sb; });
+    } catch(e2){ console.warn('[스캔 기제출 조회]', e2); }
+  }
+}
+/* 시험지 배정: 드롭다운에서 고른 시험지. 'auto'(고3 선택과목별) 는 users.bety_elective 로 맞추고, 없으면 검토 표에서 지정한다 */
+function scAssignExams(){
+  var sel = document.getElementById('sc-exam').value;
+  _sc.pages.forEach(function(p){
+    if(p.manual) return;
+    if(sel !== 'auto'){ p.examId = sel; return; }
+    var el = (p.student && p.student.bety_elective) || '';
+    var hit = el ? _sc.exams.find(function(e){ return e.elective === el; }) : null;
+    p.examId = hit ? hit.id : '';
+  });
+}
+function scAnsHtml(res, form){
+  if(!res.ok) return '';
+  var ch = [], sh = [];
+  Object.keys(form.choice).sort(function(a, b){ return a - b; }).forEach(function(q){ var a = res.answers[q] || {}; ch.push(scAnsCell(a)); });
+  Object.keys(form.short).sort(function(a, b){ return a - b; }).forEach(function(q){ var a = res.answers[q] || {}; sh.push(q + '=' + scAnsCell(a)); });
+  return '<span class="ans">' + ch.join('') + '</span> <span class="ans" style="margin-left:8px">' + sh.join(' ') + '</span>';
+}
+function scAnsCell(a){
+  var v = a.value == null ? '·' : baEsc(a.value);
+  if(a.status === 'blank') return '<b>·</b>';
+  if(a.status === 'multi') return '<b>' + (a.marks && a.marks.length ? a.marks.join('/') : '!') + '</b>';
+  if(a.status === 'ambiguous') return '<i>' + v + '?</i>';
+  return v;
+}
+function scPageStatus(p){
+  var r = p.res;
+  if(!r.ok) return { cls:'st-bad', text:'인식 실패', why: r.message || '' };
+  var c = r.counts || {}, probs = [];
+  if(p.formWarn) probs.push('양식 의심');
+  if(!p.code) probs.push(p.codeRead ? '코드 불완전 ' + p.codeRead : '코드 없음');
+  else if(!p.student) probs.push('코드 ' + p.code + ' 학생 없음');
+  if(c.multi) probs.push('복수 ' + c.multi);
+  if(c.ambiguous) probs.push('애매 ' + c.ambiguous);
+  if(c.blank) probs.push('무응답 ' + c.blank);
+  if(!p.examId) probs.push('시험지 미지정');
+  var dup = _sc.pages.filter(function(x){ return x.code && x.code === p.code; }).length > 1; if(dup) probs.push('코드 중복');
+  if(p.student && p.examId && _sc.submitted[p.examId + ':' + p.student.id]) probs.push('기제출');
+  if(!probs.length) return { cls:'st-ok', text:'정상' };
+  var bad = !p.student || !p.examId || p.formWarn || dup;
+  return { cls: bad ? 'st-bad' : 'st-warn', text: probs.join(' · ') };
+}
+function scRenderReview(){
+  var t = document.getElementById('sc-rev'), card = document.getElementById('sc-rev-card'); card.style.display = '';
+  var multi = _sc.exams.length > 1, ok = 0;
+  var rows = _sc.pages.map(function(p){
+    var st = scPageStatus(p); if(st.cls === 'st-ok') ok++;
+    var r = p.res, form = r.ok ? _sc.forms[r.formKey] : null;
+    var stu = p.student ? '<b>' + baEsc(p.student.name) + '</b> <span class="hint">' + baEsc((p.student.school || '') + ' ' + (p.student.grade ? (/학년|예비/.test(String(p.student.grade)) ? p.student.grade : p.student.grade + '학년') : '')) + (p.student.branch_id && _ba.branchName && _ba.branchName[p.student.branch_id] ? ' · ' + baEsc(_ba.branchName[p.student.branch_id]) : '') + (p.student.status && p.student.status !== 'active' ? ' · ' + baEsc(p.student.status) : '') + '</span>'
+            : '<span class="hint">—</span>';
+    var codeCell = (p.code && p.student) ? '<span class="ans">' + baEsc(p.code) + '</span>'
+      : '<input class="sc-code-in" value="' + baEsc(p.code || (p.codeRead || '').replace(/·/g, '')) + '" placeholder="8자리" maxlength="8" onclick="event.stopPropagation()" onkeydown="if(event.key===\'Enter\'){event.stopPropagation();scManualCode(' + p.n + ',this.value)}"> <button class="btn btn-sm" onclick="event.stopPropagation();scManualCode(' + p.n + ',this.previousElementSibling.value)">찾기</button>'
+        + (p.codeRead ? '<div class="hint">읽힘: ' + baEsc(p.codeRead) + '</div>' : '');
+    var examCell = multi ? '<select class="inp" style="font-size:12px;padding:2px 4px" onclick="event.stopPropagation()" onchange="scManualExam(' + p.n + ',this.value)"><option value="">(미지정)</option>' + _sc.exams.map(function(e){ return '<option value="' + baEsc(e.id) + '"' + (e.id === p.examId ? ' selected' : '') + '>' + baEsc(baExamName(e)) + '</option>'; }).join('') + '</select>'
+      : baEsc(_sc.exams[0] ? baExamName(_sc.exams[0]) : '');
+    return '<tr class="pick" data-n="' + p.n + '" onclick="scTogglePrev(' + p.n + ')"><td>' + p.n + '</td><td>' + (form ? baEsc(form.label) : '<span class="hint">—</span>') + '</td><td>' + codeCell + '</td><td>' + stu + '</td><td>' + examCell + '</td>'
+      + '<td>' + (form ? scAnsHtml(r, form) : '<span class="hint">' + baEsc(r.message || '') + '</span>') + '</td><td class="' + st.cls + '">' + baEsc(st.text) + '</td></tr>'
+      + '<tr class="sc-prev" id="sc-prev-' + p.n + '" style="display:none"><td colspan="7"></td></tr>';
+  });
+  t.innerHTML = '<thead><tr><th>쪽</th><th>양식</th><th>코드번호</th><th>학생</th><th>시험지</th><th>답 (객관식 1~ · 주관식)</th><th>상태</th></tr></thead><tbody>' + rows.join('') + '</tbody>';
+  document.getElementById('sc-rev-sum').textContent = _sc.pages.length + '쪽 · 정상 ' + ok + ' · 확인 필요 ' + (_sc.pages.length - ok);
+}
+async function scManualCode(n, code){
+  var p = _sc.pages[n - 1]; if(!p) return;
+  code = String(code || '').trim(); if(!/^\d{8}$/.test(code)){ alert('코드번호는 숫자 8자리입니다'); return; }
+  p.code = code; p.student = null;
+  try { await scLookup([code]); } catch(e){ alert('학생 조회 실패: ' + (e.message || e)); return; }
+  p.student = _sc.students[code] || null;
+  if(!p.student) alert('코드 ' + code + ' 학생이 없습니다');
+  scAssignExams(); scRenderReview();
+}
+function scManualExam(n, id){ var p = _sc.pages[n - 1]; if(!p) return; p.examId = id; p.manual = true; scRenderReview(); }
+function scTogglePrev(n){
+  var tr = document.getElementById('sc-prev-' + n), p = _sc.pages[n - 1]; if(!tr || !p) return;
+  if(tr.style.display !== 'none'){ tr.style.display = 'none'; return; }
+  tr.style.display = '';
+  var td = tr.firstElementChild; if(td.firstElementChild) return;
+  var res = p.res; if(!res.ok || !res.warped){ td.textContent = res.message || '미리보기 없음'; return; }
+  var form = _sc.forms[res.formKey], cv = document.createElement('canvas'), W = res.warped.width, H = res.warped.height; cv.width = W; cv.height = H;
+  var ctx = cv.getContext('2d'); ctx.drawImage(res.warped, 0, 0);
+  var k = W / form.page_mm[0], r = form.r_mm * k * 1.7;
+  res.cells.forEach(function(c){
+    if(!c.on && !c.amb) return;
+    var pt = OmrEngine._internal.apply(res.Hinv, c.px, c.py), x = pt[0] * k, y = pt[1] * k;
+    var a = c.q != null ? res.answers[String(c.q)] : null, col = c.on ? (a && a.status === 'multi' ? '#ef4444' : '#16a34a') : '#f59e0b';
+    ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+  });
+  td.appendChild(cv);
 }
 function koSubj(w){
   document.getElementById('sub-scan').style.display = (w === 's') ? '' : 'none';
