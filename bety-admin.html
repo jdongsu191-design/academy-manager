@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 베티 OMR 관리 [v0.18-g3c]</title>
+<title>BMAPS · 베티 OMR 관리 [v0.19-jk]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
@@ -343,7 +343,7 @@
 
 <div class="ba-top">
   <span class="ba-title">📝 베티 OMR 관리</span>
-  <span class="ba-ver" id="ba-ver">v0.18-g3c</span>
+  <span class="ba-ver" id="ba-ver">v0.19-jk</span>
   <span class="ba-who" id="ba-who"></span>
   <button class="ba-back" onclick="location.href='index.html'">← BMAPS</button>
 </div>
@@ -1224,7 +1224,7 @@ const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const { createClient } = supabase;
 const db = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-window.BETY_ADMIN_VERSION = 'v0.18-g3c';
+window.BETY_ADMIN_VERSION = 'v0.19-jk';
 console.log('BETY-ADMIN build:', window.BETY_ADMIN_VERSION);
 
 /* 레벨별 기본값 */
@@ -3551,10 +3551,12 @@ async function scOnSession(){
     var sel = document.getElementById('sc-exam');
     if(!cands.length){ scResetExam('이 회차에 ' + (_baGradeLabel[g] || g) + ' 시험지가 없습니다'); document.getElementById('sc-info').innerHTML = '이 날짜에 등록된 시험지: ' + (all.length ? all.map(function(e){ return baEsc(baExamName(e)); }).join(', ') : '없음') + ' — 베티모의고사 탭에서 시험지를 먼저 등록하세요.'; return; }
     var multiElec = (g === '3') && cands.filter(function(e){ return e.elective; }).length > 1;
-    sel.innerHTML = (multiElec ? '<option value="auto">선택과목별 자동 배정 (학생 계정의 선택과목 기준)</option>' : '')
+    var hasJk = cands.some(function(e){ return e.level === '준킬러'; }), mixedLv = hasJk && cands.some(function(e){ return e.level !== '준킬러'; });
+    sel.innerHTML = ((multiElec || mixedLv) ? '<option value="auto">자동 배정 (' + (mixedLv ? '답안지 양식' + (multiElec ? '·' : '') : '') + (multiElec ? '학생 계정의 선택과목' : '') + ' 기준)</option>' : '')
       + cands.map(function(e){ return '<option value="' + baEsc(e.id) + '">' + baEsc(baExamName(e)) + (e.is_published ? '' : ' · 미발행') + '</option>'; }).join('');
     sel.disabled = false;
-    document.getElementById('sc-info').innerHTML = '시험지 ' + cands.length + '장' + (multiElec ? ' — 고3은 선택과목별로 나뉘어 있어 학생마다 계정의 선택과목으로 배정합니다 (없는 학생은 검토 단계에서 지정)' : '') + ' · 답안지 양식: ' + ((g === '3') ? '고3용(코드번호)' : '고1·2용(코드번호)') + ' (코드 칸 없는 옛 양식도 자동 인식)';
+    var formLabel = (hasJk ? '준킬러(코드번호)' + (mixedLv ? ' · ' : '') : '') + (mixedLv || !hasJk ? ((g === '3') ? '고3용(코드번호)' : '고1·2용(코드번호)') + ' (코드 칸 없는 옛 양식도 자동 인식)' : '');
+    document.getElementById('sc-info').innerHTML = '시험지 ' + cands.length + '장' + (multiElec ? ' — 고3은 선택과목별로 나뉘어 있어 학생마다 계정의 선택과목으로 배정합니다 (없는 학생은 검토 단계에서 지정)' : '') + (mixedLv ? ' — 준킬러와 다른 레벨이 섞여 있어 답안지 양식으로 구분해 배정합니다' : '') + ' · 답안지 양식: ' + formLabel;
     scResetPdf();
   } catch(e){ scResetExam('시험지를 불러오지 못했습니다'); document.getElementById('sc-info').textContent = '오류: ' + (e.message || e); }
 }
@@ -3584,11 +3586,17 @@ async function scOnPdf(input){
 
 /* ── 쪽별 인식 → 코드번호로 학생 찾기 → 검토 표 ───────────────────────────────
    쪽마다 pdf.js 로 긴 변 2400px 급으로 그려 OmrEngine 에 넘긴다(엔진 내부 측정 해상도와 같음). 양식은 학생 화면과 같은 규칙:
-   고3 → g3, 그 외 → g12c·g12 둘 다 돌려 snapMeanMm 작은 쪽. 학생은 users.student_code 로 찾고, 이미 제출한 학생은 표시만 한다(덮어쓰기 규칙은 추후). */
-function scFormKeys(){ return (_sc.grade === '3') ? ['g3c', 'g3'] : ['g12c', 'g12']; }
+   고3 → g3c·g3, 그 외 → g12c·g12, 준킬러 시험지가 있으면 jk 까지 돌려 snapMeanMm 작은 쪽. 학생은 users.student_code 로 찾고, 이미 제출한 학생은 덮어쓴다(scSave). */
+/* 양식 후보: 준킬러 시험지만 있으면 jk 하나, 실전·80점만 있으면 학년별(고3 g3c·g3 / 그 외 g12c·g12), 섞여 있으면 전부 돌려 snapMeanMm 로 가린다 */
+function scFormKeys(){
+  var jk = _sc.exams.some(function(e){ return e.level === '준킬러'; }), other = _sc.exams.some(function(e){ return e.level !== '준킬러'; });
+  var base = (_sc.grade === '3') ? ['g3c', 'g3'] : ['g12c', 'g12'];
+  if(jk && !other) return ['jk'];
+  return jk ? base.concat(['jk']) : base;
+}
 async function scForms(){
   if(_sc.forms) return _sc.forms;
-  var r = await fetch('assets/omr-forms.json?v=3'); if(!r.ok) throw new Error('양식 정보를 불러오지 못했습니다');
+  var r = await fetch('assets/omr-forms.json?v=4'); if(!r.ok) throw new Error('양식 정보를 불러오지 못했습니다');
   _sc.forms = await r.json(); return _sc.forms;
 }
 function scAnalyze(cv){
@@ -3663,8 +3671,11 @@ function scAssignExams(){
   _sc.pages.forEach(function(p){
     if(p.manual) return;
     if(sel !== 'auto'){ p.examId = sel; return; }
+    /* 양식이 준킬러(jk)면 준킬러 시험지, 아니면 나머지 가운데서 → 하나뿐이면 그것, 여럿이면 학생 계정의 선택과목으로 */
+    var isJk = !!(p.res && p.res.ok && p.res.formKey === 'jk');
+    var pool = _sc.exams.filter(function(e){ return (e.level === '준킬러') === isJk; });
     var el = (p.student && p.student.bety_elective) || '';
-    var hit = el ? _sc.exams.find(function(e){ return e.elective === el; }) : null;
+    var hit = pool.length === 1 ? pool[0] : (el ? pool.find(function(e){ return e.elective === el; }) : null);
     p.examId = hit ? hit.id : '';
   });
 }

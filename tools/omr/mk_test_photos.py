@@ -9,8 +9,10 @@ from PIL import Image, ImageDraw, ImageFilter
 OUT = 'tools/omr/test/'
 FORMS = json.load(open('assets/omr-forms.json', encoding='utf-8'))
 PDF = {'g12': 'reports/베티_OMR_답안지_고1·2용_인쇄용.pdf', 'g3': 'reports/베티_OMR_답안지_고3용_인쇄용.pdf',
-       'g12c': 'reports/베티_OMR_답안지_고1·2용_코드번호_인쇄용.pdf', 'g3c': 'reports/베티_OMR_답안지_고3용_코드번호_인쇄용.pdf'}
-SHORT_VALS = {'22': '7', '23': '42', '24': '365', '25': '0', '26': '18', '27': '900', '28': '3', '29': '55', '30': '120'}
+       'g12c': 'reports/베티_OMR_답안지_고1·2용_코드번호_인쇄용.pdf', 'g3c': 'reports/베티_OMR_답안지_고3용_코드번호_인쇄용.pdf',
+       'jk': 'reports/베티_OMR_답안지_준킬러_코드번호_인쇄용.pdf'}
+SHORT_VALS = {'22': '7', '23': '42', '24': '365', '25': '0', '26': '18', '27': '900', '28': '3', '29': '55', '30': '120',
+              '9': '7', '10': '42', '11': '365', '12': '0', '13': '18', '17': '900', '18': '3'}   # 준킬러 주관식 9~13·17·18
 
 
 def make(formkey, name, code=None, pencil=False, warp=True, dpi=160):
@@ -48,5 +50,7 @@ if __name__ == '__main__':
     make('g12c', 'g12c_pencil', code='20251107', pencil=True)
     make('g12c', 'g12c_nocode')
     make('g3c', 'g3c_pen', code='20260018')
+    make('jk', 'jk_pen', code='20260353')
+    make('jk', 'jk_pencil', code='20251107', pencil=True, warp=False)
     make('g12', 'g12_pen')
     make('g3', 'g3_pen', warp=False)

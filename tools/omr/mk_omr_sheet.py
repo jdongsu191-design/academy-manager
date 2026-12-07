@@ -9,6 +9,7 @@ assets/omr-forms.json 용 양식 정의(_form.json)를 함께 만든다.
 사용:
   python tools/omr/mk_omr_sheet.py --kind g12 --hwp "...답안지(청라).hwp" --out reports
   python tools/omr/mk_omr_sheet.py --kind g3  --hwp "...답안지_고3용(청라).hwp" --out reports
+  python tools/omr/mk_omr_sheet.py --kind jk  --hwp "reports/베티모의고사 답안지_준킬러(원본).hwp" --out reports
   (--base-pdf 로 이미 변환된 PDF 를 줄 수도 있다. --hwp 는 한/글이 설치된 PC 에서만 동작)
 
 좌표 단위: 설계값은 mm, 그리기는 pt(1/72in). 모서리·보조 표식은 기존 v5 원판(Chrome 로 찍은 것이라
@@ -37,6 +38,10 @@ KINDS = {
     # 2026-12-07 고3 코드번호 양식: 원본 틀이 x 13.3~290 · y 17.1~195.5mm 로 더 커서 0.95 배 뒤 세로 169.5mm → 띠(21mm)와 아래 보조 표식(199mm) 사이 가운데(위아래 4.2mm), 가로는 가운데
     'code3': dict(label='고3용(코드번호)', version='BETY-OMR-g3c-v6', title='베티_OMR_답안지_고3용_코드번호_인쇄용', offset=(4.4, 9.0),
                   foot_label='고3용'),
+    # 2026-12-07 준킬러(18문항) 코드번호 양식: 원본 틀이 x 11.8~284.9 · y 10.5~199.0mm(188.5mm) 라 0.95 배로는 띠(21mm)~모서리 표식(199mm) 178mm 안에 못 들어간다
+    #   → 이 양식만 0.91 배(세로 171.6mm, 위아래 3.2mm 여유, 가로 가운데). 코드표는 자리가 행·숫자가 열(g12c·g3c 와 반대 방향)
+    'jk': dict(label='준킬러(코드번호)', version='BETY-OMR-jk-v6', title='베티_OMR_답안지_준킬러_코드번호_인쇄용', offset=(13.5, 14.2),
+               scale=0.91, foot_label='준킬러'),
 }
 
 # ── 인식용 표식 (pt, 기존 원판 실측값) ─────────────────────────────────────────
@@ -108,14 +113,15 @@ def compose(base_pdf, kind):
     sp = src[0]
     doc = fitz.open()
     page = doc.new_page(width=PAGE_W, height=PAGE_H)
+    scale = meta.get('scale', SCALE)
     ox, oy = meta['offset'][0] * MM, meta['offset'][1] * MM + Y_SHIFT_PT
-    target = fitz.Rect(ox, oy, ox + sp.rect.width * SCALE, oy + sp.rect.height * SCALE)
+    target = fitz.Rect(ox, oy, ox + sp.rect.width * scale, oy + sp.rect.height * scale)
     page.show_pdf_page(target, src, 0)
 
     sh = page.new_shape()
     # '청라관' 가림 (원본 글자 위치를 변환해 흰 상자)
     for r in sp.search_for(COVER_WORD):
-        rr = fitz.Rect(r.x0 * SCALE + ox, r.y0 * SCALE + oy, r.x1 * SCALE + ox, r.y1 * SCALE + oy)
+        rr = fitz.Rect(r.x0 * scale + ox, r.y0 * scale + oy, r.x1 * scale + ox, r.y1 * scale + oy)
         pad = COVER_PAD_MM * MM
         sh.draw_rect(fitz.Rect(rr.x0 - pad, rr.y0 - pad, rr.x1 + pad, rr.y1 + pad))
         sh.finish(fill=(1, 1, 1), color=None)
@@ -223,15 +229,28 @@ def extract_cells(page):
         else:
             tokens.append(dict(t=c['c'], cx=c['cx'], cy=c['cy'], x0=c['x0'], x1=c['x1']))
 
-    choice, short = {}, {}
+    choice, short, code = {}, {}, {}
+    used = set()
+    # 코드번호(가로형): 한 줄에 ⓪~⑨ 10개가 나란히 있고 왼쪽에 자리 숫자(1~8)가 있는 줄 — 준킬러 양식.
+    # 객관식보다 먼저 걸러낸다(이 줄의 ①~⑤ 가 객관식 줄로 잡히지 않게). 세로형 코드표(g12c·g3c)는 아래 열 단계에서 잡힌다
+    for g in _cluster([c['cy'] for c in circ], 2.0):
+        row = sorted([c for c in circ if g[0] <= c['cy'] <= g[-1]], key=lambda c: c['cx'])
+        if ''.join(c['c'] for c in row) != CIRCLED:
+            continue
+        ry = sum(g) / len(g)
+        left = [t for t in tokens if abs(t['cy'] - ry) < 2.5 and t['x1'] < row[0]['x0']]
+        left.sort(key=lambda t: -t['x1'])
+        if not left or not (1 <= int(left[0]['t']) <= 8):
+            continue
+        code[left[0]['t']] = [dict(v=k, x=round(c['cx'], 2), y=round(c['cy'], 2)) for k, c in enumerate(row)]
+        used.update(id(c) for c in row)
     # 객관식: 같은 줄의 ①~⑤
-    five = [c for c in circ if c['c'] in '①②③④⑤']
+    five = [c for c in circ if c['c'] in '①②③④⑤' and id(c) not in used]
     rows = []
     for g in _cluster([c['cy'] for c in five], 2.0):   # 줄 간격 ≈7mm
         rows.append((sum(g) / len(g), [c for c in five if g[0] <= c['cy'] <= g[-1]]))
-    used = set()
     for ry, cs in rows:
-        xs = _cluster([c['cx'] for c in cs], 15)   # 객관식 칸 간격 ≈12mm, 표 사이 ≈38mm → 표 단위로 끊는다
+        xs = _cluster([c['cx'] for c in cs], 25)   # 객관식 칸 간격 ≈12mm(준킬러 18mm), 표 사이 ≈38mm 이상 → 표 단위로 끊는다
         for g in xs:
             grp = sorted([c for c in cs if c['cx'] in g], key=lambda c: c['cx'])
             if ''.join(c['c'] for c in grp) != '①②③④⑤':
@@ -244,7 +263,7 @@ def extract_cells(page):
             used.update(id(c) for c in grp)
     # 주관식: 같은 x 의 ⓪~⑨ 10개 열 → 3열씩(백·십·일)
     rest = [c for c in circ if id(c) not in used]
-    col_list, code = [], {}
+    col_list = []
     for g in _cluster([c['cx'] for c in rest], 2.0):   # 열 간격 ≈8.4mm, 같은 열 안의 흔들림 <0.5mm
         colall = sorted([c for c in rest if g[0] <= c['cx'] <= g[-1]], key=lambda c: c['cy'])
         # 같은 x 에 코드번호 열(위)과 주관식 열(아래)이 겹칠 수 있어 y 간격 8mm 로 토막 낸다(열 안 간격 ≈6mm)
@@ -293,7 +312,7 @@ def build_jsons(kind, choice, short, source_name, code=None):
     if code:
         for pos in sorted(code, key=int):
             cells += [dict(key=f'code:{pos}:{c["v"]}', cx=c['x'], cy=c['y']) for c in code[pos]]
-    coords = dict(version=meta['version'], page_mm=[297, 210], source=source_name, scale=SCALE,
+    coords = dict(version=meta['version'], page_mm=[297, 210], source=source_name, scale=meta.get('scale', SCALE),
                   offset_mm=list(meta['offset']), bubble_r_mm=2.0, fiducials=FIDUCIALS_META, aux_marks=AUX_META,
                   questions=questions, cells=cells)
     form = dict(version=meta['version'], label=meta['label'], page_mm=[297, 210], r_mm=1.45,
