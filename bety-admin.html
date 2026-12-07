@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 베티 OMR 관리 [v0.16-omrscan2]</title>
+<title>BMAPS · 베티 OMR 관리 [v0.17-omrsave]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
@@ -343,7 +343,7 @@
 
 <div class="ba-top">
   <span class="ba-title">📝 베티 OMR 관리</span>
-  <span class="ba-ver" id="ba-ver">v0.16-omrscan2</span>
+  <span class="ba-ver" id="ba-ver">v0.17-omrsave</span>
   <span class="ba-who" id="ba-who"></span>
   <button class="ba-back" onclick="location.href='index.html'">← BMAPS</button>
 </div>
@@ -876,6 +876,10 @@
     </div>
     <div class="hint" style="margin-bottom:8px">코드번호를 못 읽은 쪽은 코드를 직접 넣고 [찾기] · 행을 누르면 인식된 답안지를 펼쳐 보여 줍니다 (초록 = 읽음 · 주황 = 애매 · 빨강 = 복수/무응답) · 채점 저장은 다음 단계</div>
     <div style="overflow:auto"><table class="tbl sc-tbl" id="sc-rev"></table></div>
+    <div class="row" style="align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap">
+      <button class="btn btn-primary" id="sc-save" onclick="scSave()">💾 채점 저장</button>
+      <span class="hint" id="sc-save-info">학생·시험지가 붙은 쪽만 저장합니다 · 이미 제출한 학생은 스캔 결과로 덮어씁니다 · 복수 마킹은 무응답으로</span>
+    </div>
   </div>
 </div>
 
@@ -1220,7 +1224,7 @@ const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const { createClient } = supabase;
 const db = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-window.BETY_ADMIN_VERSION = 'v0.16-omrscan2';
+window.BETY_ADMIN_VERSION = 'v0.17-omrsave';
 console.log('BETY-ADMIN build:', window.BETY_ADMIN_VERSION);
 
 /* 레벨별 기본값 */
@@ -3680,6 +3684,8 @@ function scAnsCell(a){
 }
 function scPageStatus(p){
   var r = p.res;
+  if(p.saved) return { cls:'st-ok', text:'저장됨 · ' + (p.saved.score != null ? p.saved.score + '점' : '') + (p.saved.correct_count != null ? ' (' + p.saved.correct_count + '문항)' : '') };
+  if(p.saveErr) return { cls:'st-bad', text:'저장 실패: ' + p.saveErr };
   if(!r.ok) return { cls:'st-bad', text:'인식 실패', why: r.message || '' };
   var c = r.counts || {}, probs = [];
   if(p.formWarn) probs.push('양식 의심');
@@ -3714,6 +3720,41 @@ function scRenderReview(){
   });
   t.innerHTML = '<thead><tr><th>쪽</th><th>양식</th><th>코드번호</th><th>학생</th><th>시험지</th><th>답 (객관식 1~ · 주관식)</th><th>상태</th></tr></thead><tbody>' + rows.join('') + '</tbody>';
   document.getElementById('sc-rev-sum').textContent = _sc.pages.length + '쪽 · 정상 ' + ok + ' · 확인 필요 ' + (_sc.pages.length - ok);
+}
+/* 저장 가능: 인식 성공 + 학생 + 시험지, 양식 의심·코드 중복은 제외. 애매·무응답·기제출은 저장 대상(덮어쓰기는 사용자 결정 12/07) */
+function scCanSave(p){
+  if(!p.res.ok || !p.student || !p.examId || p.formWarn || p.saved) return false;
+  return _sc.pages.filter(function(x){ return x.code && x.code === p.code; }).length === 1;
+}
+/* RPC 에 보낼 답: {q_no: '값'} — 학생 화면(boSubmit)과 같은 모양. 복수 마킹은 빼고(무응답), 애매는 가장 진한 칸 */
+function scPayload(res){
+  var out = {};
+  Object.keys(res.answers).forEach(function(q){ var a = res.answers[q]; if(a.status === 'blank' || a.status === 'multi' || a.value == null) return; out[q] = String(a.value); });
+  return out;
+}
+async function scSave(){
+  if(_sc.running) return;
+  var list = _sc.pages.filter(scCanSave), info = document.getElementById('sc-save-info'), btn = document.getElementById('sc-save');
+  if(!list.length){ alert('저장할 수 있는 쪽이 없습니다 (학생과 시험지가 붙은 쪽만 저장됩니다)'); return; }
+  var over = list.filter(function(p){ return _sc.submitted[p.examId + ':' + p.student.id]; }).length;
+  var warn = list.filter(function(p){ var c = p.res.counts || {}; return c.ambiguous || c.multi || c.blank; }).length;
+  if(!confirm(list.length + '명을 채점해 저장합니다.' + (over ? '\n그 중 ' + over + '명은 이미 제출한 결과를 스캔 결과로 덮어씁니다.' : '') + (warn ? '\n애매·무응답·복수 마킹이 있는 쪽 ' + warn + '개가 포함됩니다 (표에서 먼저 확인하세요).' : '') + '\n\n진행할까요?')) return;
+  _sc.running = true; btn.disabled = true;
+  var okN = 0, failN = 0;
+  for(var i = 0; i < list.length; i++){
+    var p = list[i]; info.textContent = (i + 1) + ' / ' + list.length + ' 저장 중... (' + p.student.name + ')';
+    try {
+      var r = await db.rpc('bety_omr_scan_submit', { p_actor_id:_ba.user.id, p_exam_id:p.examId, p_student_id:p.student.id, p_answers:scPayload(p.res), p_page:p.n, p_file:(_sc.file && _sc.file.name) || null });
+      if(r.error) throw r.error;
+      var d = r.data || {};
+      if(d.ok === false) throw new Error(d.reason || '거부됨');
+      p.saved = d; p.saveErr = null; okN++;
+      _sc.submitted[p.examId + ':' + p.student.id] = d;
+    } catch(e){ p.saveErr = e.message || String(e); failN++; }
+  }
+  _sc.running = false; btn.disabled = false;
+  scRenderReview();
+  info.textContent = '저장 ' + okN + '명' + (failN ? ' · 실패 ' + failN + '명 (표의 상태 참고)' : '') + ' — 응시 현황은 베티모의고사 탭에서 확인';
 }
 async function scManualCode(n, code){
   var p = _sc.pages[n - 1]; if(!p) return;
