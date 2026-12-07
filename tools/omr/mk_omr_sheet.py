@@ -29,8 +29,11 @@ FONT_SYM = FONT_DIR + 'seguisym.ttf'     # 맑은 고딕에 ⓪(U+24EA) 이 없�
 CIRCLED = '⓪①②③④⑤⑥⑦⑧⑨'
 
 KINDS = {
-    'g12': dict(label='고1·2용', version='BETY-OMR-g12-v5', title='베티_OMR_답안지_고1·2용_인쇄용'),
-    'g3':  dict(label='고3용',   version='BETY-OMR-g3-v5',  title='베티_OMR_답안지_고3용_인쇄용'),
+    'g12': dict(label='고1·2용', version='BETY-OMR-g12-v5', title='베티_OMR_답안지_고1·2용_인쇄용', offset=OFFSET_MM),
+    'g3':  dict(label='고3용',   version='BETY-OMR-g3-v5',  title='베티_OMR_답안지_고3용_인쇄용', offset=OFFSET_MM),
+    # 2026-12-07 코드번호(8자리) 칸이 들어간 새 양식: 원본 틀이 10.5~191mm 라 띠(21mm)와 안내문(200mm) 사이 가운데에 얹는다
+    'code': dict(label='고1·2용(코드번호)', version='BETY-OMR-g12c-v6', title='베티_OMR_답안지_고1·2용_코드번호_인쇄용', offset=(7.0, 14.7),
+                 foot_label='고1·2용'),   # 하단 줄이 길어지면 아래 보조 표식(x 146.8~150.3mm)과 겹친다
 }
 
 # ── 인식용 표식 (pt, 기존 원판 실측값) ─────────────────────────────────────────
@@ -102,7 +105,7 @@ def compose(base_pdf, kind):
     sp = src[0]
     doc = fitz.open()
     page = doc.new_page(width=PAGE_W, height=PAGE_H)
-    ox, oy = OFFSET_MM[0] * MM, OFFSET_MM[1] * MM + Y_SHIFT_PT
+    ox, oy = meta['offset'][0] * MM, meta['offset'][1] * MM + Y_SHIFT_PT
     target = fitz.Rect(ox, oy, ox + sp.rect.width * SCALE, oy + sp.rect.height * SCALE)
     page.show_pdf_page(target, src, 0)
 
@@ -141,7 +144,7 @@ def compose(base_pdf, kind):
     for x_mm, y_mm, size, pieces in NOTICE:
         put(x_mm, y_mm, size, pieces)
     put(FOOT_POS[0][0], FOOT_POS[0][1], FOOT_SIZE, [(FOOT1, FONT_REG)], FOOT_COLOR)
-    put(FOOT_POS[1][0], FOOT_POS[1][1], FOOT_SIZE, [(FOOT2.format(**meta), FONT_REG)], FOOT_COLOR)
+    put(FOOT_POS[1][0], FOOT_POS[1][1], FOOT_SIZE, [(FOOT2.format(version=meta['version'], label=meta.get('foot_label', meta['label'])), FONT_REG)], FOOT_COLOR)
     return doc
 
 
@@ -212,7 +215,7 @@ def extract_cells(page):
     nums.sort(key=lambda c: (round(c['cy'], 1), c['cx']))
     tokens = []
     for c in nums:
-        if tokens and abs(tokens[-1]['cy'] - c['cy']) < 0.8 and 0 <= c['x0'] - tokens[-1]['x1'] < c['size'] / MM * 0.6:
+        if tokens and abs(tokens[-1]['cy'] - c['cy']) < 0.8 and -0.6 < c['x0'] - tokens[-1]['x1'] < c['size'] / MM * 0.6:   # 글자 상자가 살짝 겹치는 글꼴도 있다
             tokens[-1]['t'] += c['c']; tokens[-1]['x1'] = c['x1']; tokens[-1]['cx'] = (tokens[-1]['x0'] + c['x1']) / 2
         else:
             tokens.append(dict(t=c['c'], cx=c['cx'], cy=c['cy'], x0=c['x0'], x1=c['x1']))
@@ -238,13 +241,25 @@ def extract_cells(page):
             used.update(id(c) for c in grp)
     # 주관식: 같은 x 의 ⓪~⑨ 10개 열 → 3열씩(백·십·일)
     rest = [c for c in circ if id(c) not in used]
-    col_list = []
+    col_list, code = [], {}
     for g in _cluster([c['cx'] for c in rest], 2.0):   # 열 간격 ≈8.4mm, 같은 열 안의 흔들림 <0.5mm
-        cs = sorted([c for c in rest if g[0] <= c['cx'] <= g[-1]], key=lambda c: c['cy'])
-        for i in range(len(cs) - 9):   # 머리글의 ①② 같은 낱글자가 같은 x 에 섞여도 ⓪~⑨ 연속 10개만 집는다
-            if ''.join(c['c'] for c in cs[i:i + 10]) == CIRCLED:
-                col_list.append((sum(g) / len(g), cs[i:i + 10]))
-                break
+        colall = sorted([c for c in rest if g[0] <= c['cx'] <= g[-1]], key=lambda c: c['cy'])
+        # 같은 x 에 코드번호 열(위)과 주관식 열(아래)이 겹칠 수 있어 y 간격 8mm 로 토막 낸다(열 안 간격 ≈6mm)
+        for yg in _cluster([c['cy'] for c in colall], 8.0):
+            cs = [c for c in colall if yg[0] <= c['cy'] <= yg[-1]]
+            i = next((i for i in range(len(cs) - 9) if ''.join(c['c'] for c in cs[i:i + 10]) == CIRCLED), None)
+            if i is None:   # 머리글의 ①② 같은 낱글자만 있는 토막
+                continue
+            if True:
+                col = cs[i:i + 10]
+                cx = sum(g) / len(g)
+                # 열 바로 위 머리글: 백·십·일 이면 주관식, 숫자면 코드번호 자리(1~8)
+                head = [c for c in chars if abs(c['cx'] - cx) < 2.5 and col[0]['y0'] - 9 < c['cy'] < col[0]['y0'] and c['c'].strip()]
+                head.sort(key=lambda c: -c['cy'])
+                if head and head[0]['c'] in '0123456789':
+                    code[head[0]['c']] = [dict(v=k, x=round(c['cx'], 2), y=round(c['cy'], 2)) for k, c in enumerate(col)]
+                else:
+                    col_list.append((cx, col))
     col_list.sort()
     assert len(col_list) % 3 == 0, f'주관식 열 {len(col_list)}개(3의 배수 아님)'
     for i in range(0, len(col_list), 3):
@@ -258,10 +273,10 @@ def extract_cells(page):
         short[str(q)] = {}
         for name, (cx, cs) in zip(('백', '십', '일'), trio):
             short[str(q)][name] = [dict(v=k, x=round(c['cx'], 2), y=round(c['cy'], 2)) for k, c in enumerate(cs)]
-    return choice, short
+    return choice, short, code
 
 
-def build_jsons(kind, choice, short, source_name):
+def build_jsons(kind, choice, short, source_name, code=None):
     meta = KINDS[kind]
     questions = sorted(set(map(int, choice)) | set(map(int, short)))
     cells = []
@@ -272,11 +287,16 @@ def build_jsons(kind, choice, short, source_name):
         else:
             for name in ('백', '십', '일'):
                 cells += [dict(key=f'q{q}:{name}:{c["v"]}', cx=c['x'], cy=c['y']) for c in short[k][name]]
+    if code:
+        for pos in sorted(code, key=int):
+            cells += [dict(key=f'code:{pos}:{c["v"]}', cx=c['x'], cy=c['y']) for c in code[pos]]
     coords = dict(version=meta['version'], page_mm=[297, 210], source=source_name, scale=SCALE,
-                  offset_mm=list(OFFSET_MM), bubble_r_mm=2.0, fiducials=FIDUCIALS_META, aux_marks=AUX_META,
+                  offset_mm=list(meta['offset']), bubble_r_mm=2.0, fiducials=FIDUCIALS_META, aux_marks=AUX_META,
                   questions=questions, cells=cells)
     form = dict(version=meta['version'], label=meta['label'], page_mm=[297, 210], r_mm=1.45,
                 fiducials=FIDUCIALS_META, aux_marks=AUX_META, choice=choice, short=short)
+    if code:
+        form['code'] = {pos: code[pos] for pos in sorted(code, key=int)}   # 코드번호 자리(1~8) → ⓪~⑨ 칸
     return coords, form
 
 
@@ -295,13 +315,13 @@ def main():
     pdf_path = os.path.join(a.out, title + '.pdf')
     doc.save(pdf_path, garbage=3, deflate=True)
     page = fitz.open(pdf_path)[0]
-    choice, short = extract_cells(page)
-    coords, form = build_jsons(a.kind, choice, short, os.path.basename(a.hwp or a.base_pdf))
+    choice, short, code = extract_cells(page)
+    coords, form = build_jsons(a.kind, choice, short, os.path.basename(a.hwp or a.base_pdf), code)
     with open(os.path.join(a.out, title + '_coords.json'), 'w', encoding='utf-8') as f:
         json.dump(coords, f, ensure_ascii=False)
     with open(os.path.join(a.out, title + '_form.json'), 'w', encoding='utf-8') as f:
         json.dump(form, f, ensure_ascii=False)
-    print(f'{pdf_path}: 객관식 {len(choice)}문항, 주관식 {len(short)}문항, 칸 {len(coords["cells"])}개')
+    print(f'{pdf_path}: 객관식 {len(choice)}문항, 주관식 {len(short)}문항, 코드번호 {len(code)}자리, 칸 {len(coords["cells"])}개')
 
 
 if __name__ == '__main__':
