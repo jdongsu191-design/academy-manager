@@ -1,4 +1,5 @@
 -- 베티모의고사 — 종이 OMR 스캔 채점 저장 RPC (2026-12-07, 사용자 결정: 기제출은 스캔 결과로 덮어쓴다)
+-- v2: bety_omr_events.kind CHECK 에 'scan' 이 없어 1차 적용본이 실패(12/07 실측) → 이력 insert 를 예외 무시 블록으로.
 -- Supabase SQL Editor 에서 한 번 실행한다. 여러 번 실행해도 된다. 표·칸은 추가하지 않는다(함수 하나).
 --
 -- bety-admin.html 📷 OMR 채점 탭 [💾 채점 저장] 이 쪽(학생)마다 한 번씩 부른다.
@@ -50,7 +51,12 @@ begin
     end if;
   end loop;
 
-  insert into bety_omr_events (submission_id, kind, note) values (v_sub, 'scan', v_note || ' · 실행 ' || p_actor_id::text || coalesce(' · 덮어쓴 제출 ' || v_replaced, ''));
+  -- 이력(bety_omr_events.kind 는 CHECK 로 종류가 정해져 있어 'scan' 이 거부될 수 있다 → 거부되면 이력 없이 진행. 사유는 reset_reason 에도 남는다)
+  begin
+    insert into bety_omr_events (submission_id, kind, note) values (v_sub, 'scan', v_note || ' · 실행 ' || p_actor_id::text || ' · 덮어쓴 제출 ' || v_replaced);
+  exception when check_violation then
+    null;
+  end;
 
   -- ④ 채점 — 기존 한 곳
   v_res := bety_omr_finalize(v_sub, false);
