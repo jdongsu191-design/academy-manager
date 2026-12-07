@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 베티 OMR [v2.7-potential]</title>
+<title>BMAPS · 베티 OMR [v2.8-code]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <style>
@@ -26,6 +26,8 @@
             color: #fff; display: flex; align-items: center; gap: 10px; padding: 12px 16px;
             box-shadow: 0 2px 8px rgba(0,0,0,.2); }
   .bo-title { font-size: 16px; font-weight: 800; }
+  .sc-code { margin: 0 0 8px; padding: 7px 10px; border-radius: 8px; background: #f1f5f9; }
+  .sc-code.g { background: #dcfce7; color: #166534; } .sc-code.w { background: #fef3c7; color: #92400e; } .sc-code.r { background: #fee2e2; color: #991b1b; }
   .bo-ver { font-size: 10px; background: rgba(255,255,255,.2); padding: 2px 7px; border-radius: 100px; font-weight: 700; }
   .bo-who { margin-left: auto; font-size: 12px; opacity: .9; }
   .bo-back { background: rgba(255,255,255,.15); border: 1px solid rgba(255,255,255,.3); color: #fff;
@@ -309,13 +311,13 @@
 <!-- 매일 새벽 5시 자동 새로고침 (공용) -->
 <script src="/auto-reload.js"></script>
 <script src="/assets/app-update.js?v=1"></script>
-<script src="assets/omr-engine.js?v=5"></script>
+<script src="assets/omr-engine.js?v=6"></script>
 <script src="assets/pt-eval.js"></script>
 </head>
 <body>
 <div class="bo-top">
   <span class="bo-title">📝 베티 OMR</span>
-  <span class="bo-ver" id="bo-ver">v2.7-potential</span>
+  <span class="bo-ver" id="bo-ver">v2.8-code</span>
   <span class="bo-who" id="bo-who"></span>
   <button class="bo-back" onclick="location.href='index.html'">← BMAPS</button>
 </div>
@@ -440,6 +442,7 @@
         <div class="sc-warn" id="sc-warn"></div>
         <div class="sc-wrap"><canvas id="sc-cv"></canvas></div>
         <div class="sc-sum" id="sc-sum"></div>
+        <div class="hint sc-code" id="sc-code" style="display:none"></div>
         <div class="hint" style="margin-bottom:6px">초록 = 확실 · 주황 = 흐리거나 애매함 · 빨강 = 무응답/중복. 아래 칸에서 바로 고칠 수 있습니다.</div>
         <div class="sc-grid" id="sc-grid"></div>
         <div class="btns"><button class="btn btn-full" onclick="document.getElementById('sc-file').click()">다시 찍기</button><button class="btn btn-primary btn-full" id="sc-go" onclick="boScanSubmit()">이 답으로 제출</button></div>
@@ -619,7 +622,7 @@ const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const { createClient } = supabase;
 const db = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-window.BETY_OMR_VERSION = 'v2.7-potential';
+window.BETY_OMR_VERSION = 'v2.8-code';
 console.log('BETY-OMR build:', window.BETY_OMR_VERSION);
 
 var _bo = { user:null, rounds:[], date:'', exam:null, questions:[], answers:{},
@@ -695,7 +698,7 @@ async function boBoot(){
   try { savedId = localStorage.getItem('savedUserId'); } catch(e){}
   if(!savedId){ boBlock('로그인 정보가 없습니다.<br>BMAPS에서 <b>학생 코드로 로그인</b>한 뒤 다시 들어와주세요.'); return; }
   try {
-    var r = await bmapsFetchUser(db, savedId, 'id,name,role,bety_yn,potential_yn,school,grade,branch_id');
+    var r = await bmapsFetchUser(db, savedId, 'id,name,role,bety_yn,potential_yn,school,grade,branch_id,student_code');
     if(r.unreachable){ boBlock('서버에 연결하지 못했습니다.<br>잠시 후 다시 시도해 주세요.'); bmapsBootFail(); return; }
     if(r.error || !r.data){ boBlock('계정을 확인할 수 없습니다.'); return; }
     if(r.data.role !== 'student'){
@@ -1887,26 +1890,41 @@ async function boSubmit(auto){
 }
 
 /* ── 종이 OMR 사진 제출 ─────────────────────────────────────
-   양식(고1·2용 g12 / 고3용 g3)은 회차의 문항 구성으로 고른다: 16번이 주관식이면 고3용.
+   양식은 회차의 문항 구성으로 후보를 고른다: 16번이 주관식이면 고3용(g3), 아니면 고1·2용 — 고1·2용은
+   코드번호 칸이 있는 양식(g12c)과 없는 양식(g12) 둘 다 쓰이므로 둘 다 인식해 보고 칸이 제자리에 있는(quality.snapMeanMm 이 작은) 쪽을 고른다.
+   g12c 는 코드번호(users.student_code 8자리)를 함께 읽어 로그인한 학생의 코드와 대조한다.
    인식은 assets/omr-engine.js, 칸 좌표는 assets/omr-forms.json. 제출은 기존 start → submit RPC 그대로. */
 var _scan = { forms:null, formKey:null, res:null, img:null };
-function boScanFormKey(){
+function boScanFormKeys(){
   var q16 = (_bo.questions || []).find(function(q){ return q.q_no === 16; });
-  return (q16 && q16.q_type === 'short') ? 'g3' : 'g12';
+  return (q16 && q16.q_type === 'short') ? ['g3'] : ['g12c', 'g12'];
 }
+function boScanFormKey(){ return boScanFormKeys()[0]; }
 async function boScanForms(){
   if(_scan.forms) return _scan.forms;
-  var r = await fetch('assets/omr-forms.json?v=1'); if(!r.ok) throw new Error('양식 정보를 불러오지 못했습니다');
+  var r = await fetch('assets/omr-forms.json?v=2'); if(!r.ok) throw new Error('양식 정보를 불러오지 못했습니다');
   _scan.forms = await r.json(); return _scan.forms;
+}
+/* 후보 양식마다 인식해 가장 잘 맞는 결과를 고른다(둘 다 실패면 첫 실패 사유) */
+function boScanAnalyze(img){
+  var keys = boScanFormKeys().filter(function(k){ return _scan.forms[k]; }), best = null, firstFail = null;
+  keys.forEach(function(k){
+    var res; try { res = OmrEngine.analyze(img, _scan.forms[k], { pxPerMm: 4 }); } catch(e){ res = { ok:false, message: e.message || String(e) }; }
+    if(!res.ok){ if(!firstFail) firstFail = res; return; }
+    res.formKey = k;
+    /* 맞는 양식은 칸이 제자리에 있어 snapMeanMm ≈0.2mm, 다른 양식은 옆 줄 원에 달라붙어 ≈3mm (fitScore 는 둘이 비슷해 못 가른다) */
+    if(!best || (res.quality.snapMeanMm || 0) < (best.quality.snapMeanMm || 0) - 0.3 || (Math.abs((res.quality.snapMeanMm || 0) - (best.quality.snapMeanMm || 0)) <= 0.3 && (res.quality.fitScore || 0) > (best.quality.fitScore || 0))) best = res;
+  });
+  return best || firstFail;
 }
 async function boScanOpen(){
   if(boImg()){ alert(BO_SUBJ_NAME[_bo.subject] + ' 시험은 화면 응시만 지원합니다.'); return; }
   if(!_bo.exam || _bo.guest) return;
   try { await boScanForms(); } catch(e){ alert(e.message || e); return; }
   _scan.formKey = boScanFormKey(); _scan.res = null;
-  var ex = _bo.exam, f = _scan.forms[_scan.formKey];
+  var ex = _bo.exam, keys = boScanFormKeys().filter(function(k){ return _scan.forms[k]; });
   document.getElementById('sc-title').textContent = ex.session_date + ' · ' + ex.level + (ex.elective ? (' · ' + ex.elective) : '') + ' · OMR 사진 제출';
-  document.getElementById('sc-form').textContent = '답안지 양식: ' + f.label + ' (객관식 ' + Object.keys(f.choice).length + '문항 · 주관식 ' + Object.keys(f.short).length + '문항) — 다른 양식에 마킹했다면 인식이 어긋납니다.';
+  document.getElementById('sc-form').textContent = '답안지 양식: ' + keys.map(function(k){ return _scan.forms[k].label; }).join(' 또는 ') + ' (객관식 ' + Object.keys(_scan.forms[keys[0]].choice).length + '문항 · 주관식 ' + Object.keys(_scan.forms[keys[0]].short).length + '문항)' + (keys.length > 1 ? ' — 어느 쪽인지는 사진에서 자동으로 알아냅니다.' : ' — 다른 양식에 마킹했다면 인식이 어긋납니다.');
   document.getElementById('sc-result').style.display = 'none'; document.getElementById('sc-msg').textContent = ''; document.getElementById('sc-file').value = '';
   document.getElementById('sc-steps').style.display = '';
   boView('scan');
@@ -1919,11 +1937,11 @@ function boScanFile(input){
   img.onload = function(){
     setTimeout(function(){
       try {
-        var res = OmrEngine.analyze(img, _scan.forms[_scan.formKey], { pxPerMm: 4 });
+        var res = boScanAnalyze(img);
         URL.revokeObjectURL(url);
         document.getElementById('sc-busy').classList.remove('on');
         if(!res.ok){ document.getElementById('sc-msg').innerHTML = '<b style="color:#b91c1c">다시 찍어 주세요.</b> ' + boEsc(res.message || '') ; return; }
-        _scan.res = res; boScanRender(res);
+        _scan.formKey = res.formKey; _scan.res = res; boScanRender(res);
       } catch(e){ document.getElementById('sc-busy').classList.remove('on'); document.getElementById('sc-msg').textContent = '인식 중 오류: ' + (e.message || e); }
     }, 30);
   };
@@ -1956,7 +1974,10 @@ function boScanRender(res){
   var warn = document.getElementById('sc-warn'), ws = (res.quality.warnings || []);
   warn.classList.toggle('on', ws.length > 0); warn.innerHTML = ws.map(function(x){ return '⚠ ' + boEsc(x.text); }).join('<br>');
   var c = res.counts;
-  document.getElementById('sc-sum').innerHTML = '<span class="g">확실 ' + c.ok + '</span><span class="a">애매 ' + c.ambiguous + '</span><span class="b">무응답 ' + c.blank + '</span><span class="b">중복 ' + c.multi + '</span><span>처리 ' + (res.quality.ms || 0) + 'ms</span>';
+  document.getElementById('sc-sum').innerHTML = '<span class="g">확실 ' + c.ok + '</span><span class="a">애매 ' + c.ambiguous + '</span><span class="b">무응답 ' + c.blank + '</span><span class="b">중복 ' + c.multi + '</span><span>처리 ' + (res.quality.ms || 0) + 'ms</span><span>양식 ' + boEsc(form.label) + '</span>';
+  /* 코드번호(g12c): 로그인한 학생의 코드와 대조 — 다른 학생 답안지를 올리는 실수를 잡는다 */
+  var cc = boScanCodeCheck(res), cel = document.getElementById('sc-code');
+  cel.style.display = cc ? '' : 'none'; cel.className = 'hint sc-code' + (cc ? (' ' + cc.cls) : ''); cel.innerHTML = cc ? cc.html : '';
   /* 문항별 답(수정 가능) — 회차 문항 순서 */
   var grid = document.getElementById('sc-grid');
   grid.innerHTML = (_bo.questions || []).filter(function(q){ return !q.is_excluded; }).map(function(q){
@@ -1971,6 +1992,15 @@ function boScanRender(res){
   document.getElementById('sc-result').style.display = ''; document.getElementById('sc-steps').style.display = 'none';
   document.getElementById('sc-msg').textContent = '';
   document.getElementById('sc-result').scrollIntoView({ behavior:'smooth', block:'start' });
+}
+function boScanCodeCheck(res){
+  if(!res || !res.code) return null;
+  var mine = String((_bo.user && _bo.user.student_code) || '').trim(), rd = res.code;
+  if(rd.status === 'blank') return { cls: 'w', html: '코드번호 칸이 비어 있습니다. (안 적어도 제출은 됩니다 — 로그인한 <b>' + boEsc(_bo.user.name || '') + '</b> 학생 답안으로 들어갑니다)', ok: true };
+  if(!rd.value) return { cls: 'w', html: '코드번호가 또렷하지 않습니다: <b>' + boEsc(rd.read) + '</b>' + (mine ? ' (내 코드 ' + boEsc(mine) + ')' : '') + ' — 다른 학생의 답안지가 아닌지 확인해 주세요.', ok: true };
+  if(!mine) return { cls: '', html: '코드번호 <b>' + boEsc(rd.value) + '</b> 로 읽혔습니다. (내 계정에는 아직 코드가 없어 대조하지 못함)', ok: true };
+  if(rd.value === mine) return { cls: 'g', html: '코드번호 <b>' + boEsc(rd.value) + '</b> ✓ 내 코드와 일치', ok: true };
+  return { cls: 'r', html: '⚠ 코드번호 <b>' + boEsc(rd.value) + '</b> 는 내 코드(' + boEsc(mine) + ')와 다릅니다. <b>다른 학생의 답안지</b>일 수 있어요 — 내 답안지가 맞는지 확인하세요.', ok: false };
 }
 function boScanEdited(el){ var box = el.closest('.sc-q'); box.className = 'sc-q e'; var sm = box.querySelector('small'); if(sm) sm.textContent = '수정'; else box.insertAdjacentHTML('beforeend', '<small>수정</small>'); }
 function boScanCollect(){
@@ -1988,8 +2018,10 @@ async function boScanSubmit(){
   if(!_scan.res || _bo.submitting) return;
   var col; try { col = boScanCollect(); } catch(e){ alert(e.message); return; }
   var unresolved = Object.keys(_scan.res.answers).filter(function(q){ var st = _scan.res.answers[q].status; var box = document.getElementById('scq-' + q); return (st === 'multi' || st === 'ambiguous') && box && !box.classList.contains('e'); });
+  var cc = boScanCodeCheck(_scan.res);
   var msg = '사진에서 읽은 답으로 제출합니다.\n답 ' + Object.keys(col.payload).length + '문항 · 무응답 ' + col.blanks.length + '문항' + (col.edited ? ' · 직접 고침 ' + col.edited : '')
-          + (unresolved.length ? '\n\n⚠ 애매하거나 중복으로 읽힌 문항(' + unresolved.join(', ') + '번)을 확인하지 않았습니다. 그대로 제출할까요?' : '') + '\n\n제출하면 수정할 수 없습니다.';
+          + (unresolved.length ? '\n\n⚠ 애매하거나 중복으로 읽힌 문항(' + unresolved.join(', ') + '번)을 확인하지 않았습니다. 그대로 제출할까요?' : '')
+          + (cc && !cc.ok ? '\n\n⚠ 답안지의 코드번호(' + _scan.res.code.value + ')가 내 코드와 다릅니다. 내 답안지가 맞을 때만 제출하세요.' : '') + '\n\n제출하면 수정할 수 없습니다.';
   if(!confirm(msg)) return;
   var btn = document.getElementById('sc-go'); btn.disabled = true; btn.textContent = '제출 중...';
   try {

@@ -1,7 +1,8 @@
 /* 베티 OMR 사진 인식 엔진 (의존성 없음, 브라우저 canvas 만 사용)
    흐름: 사진 → 회색조 축소 → 기준 마크(검정-흰-검정 정사각형) 4개 찾기 → 방향 판정(오른쪽 위만 중심점 없음)
         → 호모그래피(mm→px) → 칸마다 채움률 측정(종이 흰색·마크 검정으로 정규화) → 문항별 판정
-   양식 정의는 assets/omr-forms.json (칸 중심 mm 좌표). 결과는 window.OmrEngine.analyze(img, form, opts) */
+   양식 정의는 assets/omr-forms.json (칸 중심 mm 좌표). 결과는 window.OmrEngine.analyze(img, form, opts)
+   v6: form.code(코드번호 자리 1~8 → ⓪~⑨ 칸)가 있으면 결과 .code {value,digits,status} 를 더하고, quality.fitScore 로 양식 자동 판별을 돕는다 */
 (function(){
   'use strict';
 
@@ -278,6 +279,7 @@
     function ringMean(cx, cy, offs){ var sum = 0, n = 0, X = Math.round(cx), Y = Math.round(cy); for(var i = 0; i < offs.length; i += 2){ var x = X + offs[i], y = Y + offs[i+1]; if(x >= 0 && y >= 0 && x < w && y < h){ sum += g[y*w + x]; n++; } } return n ? sum / n : 255; }
     function edgeScore(px, py){ return ringMean(px, py, offOut) - ringMean(px, py, offEdge); }
     /* 묶음 전체(원 5개 또는 10개)의 테두리 점수 합이 가장 큰 오프셋 — 이전 묶음의 보정값 주변 ±3.2mm, 0.4mm 간격 → 0.1mm 정밀화 */
+    var fitSum = 0, fitN = 0;
     var spanBlk = 3.2 * pxPerMmX, stepBlk = Math.max(1, 0.4 * pxPerMmX), prev = { dx: 0, dy: 0 }, maxAbs = 4.5 * pxPerMmX;   /* 이전 묶음 보정값 주변을 보되, 호모그래피 예측에서 4.5mm 넘게는 못 벗어남(숫자열 주기 6.6mm 별칭 방지) */
     function blockOffset(pts){
       var P = pts.map(function(o){ return apply(H, o.x, o.y); }), best = null;
@@ -287,6 +289,7 @@
       var fine = Math.max(1, 0.12 * pxPerMmX), b2 = best;
       for(var dy2 = best.dy - stepBlk; dy2 <= best.dy + stepBlk; dy2 += fine) for(var dx2 = best.dx - stepBlk; dx2 <= best.dx + stepBlk; dx2 += fine){ var t2 = total(dx2, dy2); if(t2 > b2.t) b2 = { t: t2, dx: dx2, dy: dy2 }; }
       prev = { dx: b2.dx, dy: b2.dy };
+      fitSum += b2.t / P.length; fitN++;   /* 칸당 테두리 점수 — 양식이 맞으면 크고, 다른 양식이면 0 근처(양식 자동 판별용) */
       return { P: P, dx: b2.dx, dy: b2.dy };
     }
     var spanCell = 0.7 * pxPerMmX, stepCell = Math.max(1, 0.25 * pxPerMmX);
@@ -294,6 +297,8 @@
     var groups = [];
     Object.keys(form.choice).forEach(function(qn){ groups.push({ pts: form.choice[qn] }); });
     Object.keys(form.short).forEach(function(qn){ ['백', '십', '일'].forEach(function(pl){ if(form.short[qn][pl]) groups.push({ pts: form.short[qn][pl] }); }); });
+    var codePos = Object.keys(form.code || {}).sort(function(a, b){ return +a - +b; });   /* 코드번호 자리(1~8), 양식에 있을 때만 */
+    codePos.forEach(function(pos){ groups.push({ pts: form.code[pos] }); });
     groups.forEach(function(G){ var B = blockOffset(G.pts); G.cx = G.pts.reduce(function(a, o){ return a + o.x; }, 0) / G.pts.length; G.cy = G.pts.reduce(function(a, o){ return a + o.y; }, 0) / G.pts.length; G.dx = B.dx; G.dy = B.dy; G.P = B.P; });
     function fitPoly(key){   /* dx 또는 dy = a0 + a1 x + a2 y + a3 x² + a4 xy + a5 y² (x,y 는 mm/100) */
       var use = groups.slice(), coef = null;
@@ -334,14 +339,15 @@
       return { st: 'ok', pick: top, on: [top] };
     }      /* 연필 허용 → 채움 임계를 낮게, 모호 구간을 넓게 */
     /* ── 측정(전부) → 글자별 기준선 → 판정 ── */
-    var measured = { choice: {}, short: {} };
+    var measured = { choice: {}, short: {}, code: {} };
     Object.keys(form.choice).forEach(function(qn){ var ms = measureGroup(form.choice[qn]); measured.choice[qn] = form.choice[qn].map(function(o, i){ var m = ms[i]; m.v = o.v; m.q = +qn; m.key = 'q' + qn + ':' + o.v; cells.push(m); return m; }); });
     Object.keys(form.short).forEach(function(qn){ measured.short[qn] = {}; ['백', '십', '일'].forEach(function(pl){ if(!form.short[qn][pl]) return; var msc = measureGroup(form.short[qn][pl]); measured.short[qn][pl] = form.short[qn][pl].map(function(o, i){ var m = msc[i]; m.v = o.v; m.q = +qn; m.key = 'q' + qn + ':' + pl + ':' + o.v; cells.push(m); return m; }); }); });
+    codePos.forEach(function(pos){ var msc = measureGroup(form.code[pos]); measured.code[pos] = form.code[pos].map(function(o, i){ var m = msc[i]; m.v = o.v; m.q = 'code'; m.key = 'code:' + pos + ':' + o.v; cells.push(m); return m; }); });
     /* 글자별 기준선: 같은 글자(①~⑤ / ⓪~⑨)의 모든 칸 중 아래 35% 지점 값 — 대부분 빈 칸이라 '그 글자의 인쇄 잉크' 가 된다 */
     function pct(arr, p){ var a = arr.slice().sort(function(x, y){ return x - y; }); return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * p))] : 0; }
     var baseC = {}, baseD = {};
     [1,2,3,4,5].forEach(function(v){ var vals = []; Object.keys(measured.choice).forEach(function(qn){ measured.choice[qn].forEach(function(m){ if(m.v === v) vals.push(m.fill); }); }); baseC[v] = pct(vals, 0.35); });
-    for(var dv = 0; dv <= 9; dv++){ (function(v){ var vals = []; Object.keys(measured.short).forEach(function(qn){ Object.keys(measured.short[qn]).forEach(function(pl){ measured.short[qn][pl].forEach(function(m){ if(m.v === v) vals.push(m.fill); }); }); }); baseD[v] = pct(vals, 0.35); })(dv); }
+    for(var dv = 0; dv <= 9; dv++){ (function(v){ var vals = []; Object.keys(measured.short).forEach(function(qn){ Object.keys(measured.short[qn]).forEach(function(pl){ measured.short[qn][pl].forEach(function(m){ if(m.v === v) vals.push(m.fill); }); }); }); codePos.forEach(function(pos){ measured.code[pos].forEach(function(m){ if(m.v === v) vals.push(m.fill); }); }); baseD[v] = pct(vals, 0.35); })(dv); }
     Object.keys(form.choice).forEach(function(qn){
       var opts5 = measured.choice[qn];
       /* 글자 잉크를 뺀 값에서 다시 이 문항의 바닥(2번째로 낮은 값)을 빼 조명 차이도 제거 */
@@ -352,16 +358,21 @@
       answers[qn] = { kind: 'choice', value: J.pick ? String(J.pick.v) : null, status: J.st, marks: J.on.map(function(r){ return r.v; }), scores: rel.map(function(r){ return +r.f.toFixed(2); }) };
       opts5.forEach(function(m){ var r = rel.find(function(x){ return x.v === m.v; }); m.rel = r.f; m.on = J.on.indexOf(r) >= 0; m.amb = !m.on && r.f >= AMB; });
     });
+    /* 숫자열(⓪~⑨ 10칸) 하나의 판정 — 주관식 자리·코드번호 자리 공용 */
+    function judgeDigitCol(col){
+      var r1 = col.map(function(m){ return m.fill - (baseD[m.v] || 0); });
+      var floor = r1.slice().sort(function(a, b){ return a - b; })[2];
+      col.forEach(function(m, i){ m.rel = r1[i] - floor; });
+      var J = judge(col.map(function(m){ return { v: m.v, f: m.rel, m: m }; }));
+      col.forEach(function(m){ m.on = J.on.some(function(r){ return r.m === m; }); m.amb = !m.on && m.rel >= AMB; });
+      return J;
+    }
     Object.keys(form.short).forEach(function(qn){
       var digits = [], st = 'ok', anyAmb = false, anyMulti = false, anyBlank = false, places = ['백', '십', '일'];
       places.forEach(function(pl){
         var col = measured.short[qn][pl] || [];
         if(!col.length){ anyBlank = true; digits.push(null); return; }
-        var r1 = col.map(function(m){ return m.fill - (baseD[m.v] || 0); });
-        var floor = r1.slice().sort(function(a, b){ return a - b; })[2];
-        col.forEach(function(m, i){ m.rel = r1[i] - floor; });
-        var J = judge(col.map(function(m){ return { v: m.v, f: m.rel, m: m }; }));
-        col.forEach(function(m){ m.on = J.on.some(function(r){ return r.m === m; }); m.amb = !m.on && m.rel >= AMB; });
+        var J = judgeDigitCol(col);
         if(J.st === 'blank'){ anyBlank = true; digits.push(null); }
         else { digits.push(J.pick.v); if(J.st === 'multi') anyMulti = true; else if(J.st === 'ambiguous') anyAmb = true; }
       });
@@ -373,13 +384,25 @@
       var value = (blanks === 3) ? null : String(parseInt(digits.map(function(d){ return d == null ? '0' : String(d); }).join(''), 10));
       answers[qn] = { kind: 'short', value: value, status: st, digits: digits };
     });
+    /* 코드번호(학생 코드 8자리): 자리마다 한 칸, 전부 읽혀야 값이 된다. 비거나 애매하면 value=null */
+    var code = null;
+    if(codePos.length){
+      var cd = [], cst = 'ok';
+      codePos.forEach(function(pos){ var J = judgeDigitCol(measured.code[pos]); if(J.st === 'blank'){ cd.push(null); } else { cd.push(J.pick.v); } if(J.st === 'multi') cst = 'multi'; else if(J.st !== 'ok' && cst === 'ok') cst = 'ambiguous'; });
+      var cb = cd.filter(function(d){ return d == null; }).length;
+      if(cb === cd.length) cst = 'blank'; else if(cb && cst === 'ok') cst = 'ambiguous';
+      code = { value: (cb || cst === 'multi') ? null : cd.join(''), digits: cd, status: cst, read: cd.map(function(d){ return d == null ? '·' : String(d); }).join('') };
+    }
+    q.fitScore = fitN ? +(fitSum / fitN / Math.max(1, white - black)).toFixed(3) : 0;
     q.snapOutliers = outliers;
     var snaps = cells.map(function(c){ return Math.hypot(c.snap[0], c.snap[1]); }); q.snapMeanMm = +(snaps.reduce(function(a, b){ return a + b; }, 0) / Math.max(1, snaps.length)).toFixed(2); q.snapMaxMm = +Math.max.apply(null, snaps.concat([0])).toFixed(2);
+    /* 칸들이 평균 2mm 넘게 옮겨 붙었다면 이 양식의 답안지가 아닐 가능성이 크다(다른 양식이면 한 줄 옆 원에 달라붙어 답이 밀려 읽힌다 — 실측: 맞는 양식 0.2mm, 다른 양식 2.9mm) */
+    if(q.snapMeanMm > 2.0) q.warnings.push({ code: 'form', text: '답안지 양식이 다른 것 같아요. 칸 위치가 많이 어긋났습니다 — 어느 양식인지 확인해 주세요.' });
     var warped = opts.warp === false ? null : warp(full, H, opts.pxPerMm || 5, form);
     q.ms = Math.round(performance.now() - t0);
     var counts = { ok: 0, ambiguous: 0, multi: 0, blank: 0 };
     Object.keys(answers).forEach(function(k2){ counts[answers[k2].status]++; });
-    return { ok: true, H: H, Hinv: invert3(H), pxPerMm: pxPerMmX, fiducials: fd, cells: cells, answers: answers, counts: counts, quality: q, warped: warped, gray: full, black: black, white: white };
+    return { ok: true, H: H, Hinv: invert3(H), pxPerMm: pxPerMmX, fiducials: fd, cells: cells, answers: answers, code: code, counts: counts, quality: q, warped: warped, gray: full, black: black, white: white };
   }
 
   window.OmrEngine = { analyze: analyze, _internal: { toGray: toGray, findFiducials: findFiducials, homography: homography, apply: apply } };
