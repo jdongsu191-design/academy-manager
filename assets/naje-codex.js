@@ -34,6 +34,7 @@
   }
   function supports(health) {
     if (!health.capabilities || !health.capabilities.includes('naje')) throw Error('N제 지원 처리기로 업데이트한 뒤 다시 연결하세요.');
+    if (typeof njIsMid==='function' && njIsMid() && !health.capabilities.includes('naje-mid')) throw Error('초중등 지원 Codex 처리기로 업데이트한 뒤 다시 연결하세요.');
   }
   $('njc-connect').onclick = function () {
     if (direct) {call('/health').then(h => {supports(h);message('백그라운드 연결 정상');}).catch(e => {disconnected();message(e.message);});return;}
@@ -68,7 +69,7 @@
     } catch (err) {disconnected();message(err.message);}
   });
   // Prevent switching the target while a document is being analyzed or applied.
-  ['njeOpenSet','njeOnGradeChange','njeOpenSetModal','njeDeleteSet','njeNewFolder'].forEach(name => {
+  ['njeOpenSet','njeOnGradeChange','njeOpenSetModal','njeDeleteSet','njeNewFolder','njeSetCourse'].forEach(name => {
     const fn = window[name]; window[name] = function () {if(running || _nj.busy){message('현재 작업이 끝난 뒤 변경하세요.');return;}return fn.apply(this, arguments);};
   });
   function busy(on) {
@@ -79,16 +80,22 @@
   resetNajeUpload = function (mode) {if(running)return;clearDraft();file = null;return legacyReset(mode);};
   function accept(result) {
     if (!result || result.kind !== 'naje' || !Array.isArray(result.problems) || !result.problems.length || !result.answers || !Array.isArray(result.issues)) throw Error('N제 결과 형식 오류');
+    const mid = typeof njIsMid==='function' && njIsMid();
+    if (mid !== (result.course==='mid')) throw Error('PDF 과정과 선택한 N제 과정이 다릅니다.');
     const seen = new Set();
     const problems = result.problems.map(p => {
       if(!Number.isInteger(p.number) || p.number<1 || p.number>9999 || seen.has(p.number) || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p.dataUrl)) throw Error('문항 번호/이미지 오류');
       if(p.qrUrl && !/^https?:\/\//.test(p.qrUrl)) throw Error('QR 주소 오류');
+      if(mid && (p.dayIdx!==Math.floor((p.number-1)/12) || p.dayNo!==(p.number-1)%12+1 || p.qrUrl)) throw Error('초중등 요일/번호/QR 결과 오류');
       seen.add(p.number);const level=getLevelInfoByNum(p.number);
       return Object.assign({}, p, {level_name:level.name,level_type:level.type,step:level.step});
     });
     const answers = {};
     Object.entries(result.answers).forEach(([n,a]) => {if(!/^\d+$/.test(n) || typeof a !== 'string' || a.length>300) throw Error('정답 형식 오류');if(seen.has(+n))answers[n]=a;});
     problems.forEach(p=>{if(!(p.number in answers))answers[p.number]='';});
+    if(mid && (seen.size!==60 || Math.max(...seen)!==60)) throw Error('초중등 문항 60개를 확인하세요.');
+    window._njMidMeta = mid ? result.midMeta : null;
+    window._njMidWarn = [];
     answerPages = result.answerPages || [];
     if(!answerPages.every(s => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(s))) throw Error('정답 원본 이미지 오류');
     najeExtractedProblems = problems;najeAnswerMap = answers;najeQuickAnswerDataUrl = answerPages[0] || null;
@@ -136,7 +143,7 @@
   }
   startNajePdfLoad = async function (selected, mode) {
     if(running || _nj.busy)return;
-    if($('njc-engine').value==='legacy' || (typeof njIsMid==='function' && njIsMid())){clearDraft();return legacyLoad(selected,mode);}   // 초중등(course=mid)은 아직 Codex 미지원 → 브라우저 파서
+    if($('njc-engine').value==='legacy'){clearDraft();return legacyLoad(selected,mode);}
     if(!selected || !/\.pdf$/i.test(selected.name) || selected.size>30*1024*1024){message('30MB 이하 PDF를 선택하세요.');return;}
     _najeMode='admin';clearDraft();file=selected;await analyze(false);
   };
@@ -152,7 +159,7 @@
     return apply.apply(this,arguments);
   };
   openAssignAnswerModal = function (mode) {
-    if(!reviewed){if($('njc-engine').value==='legacy' || (typeof njIsMid==='function' && njIsMid()))return legacyAnswers(mode);message('PDF를 Codex로 분석한 뒤 정답을 확인하세요.');return;}
+    if(!reviewed){if($('njc-engine').value==='legacy')return legacyAnswers(mode);message('PDF를 Codex로 분석한 뒤 정답을 확인하세요.');return;}
     // Keep the existing answer review/edit modal, without a second Gemini call.
     const old=$('modal-assign-answer');if(old)old.remove();
     const modal=document.createElement('div');modal.id='modal-assign-answer';modal.className='modal-backdrop open';

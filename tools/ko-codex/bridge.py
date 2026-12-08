@@ -30,6 +30,7 @@ def run_server(origin, root, codex, port=8765):
     kinds = [name for name, module in [('korean','pipeline.py'), ('english','english_pipeline.py'), ('naje','naje_pipeline.py'), ('potential','potential_pipeline.py'), ('exam','exam_pipeline.py'), ('source','source_pipeline.py')]
              if (here/module).exists()]
     capabilities = kinds + (['exam-hwp'] if 'exam' in kinds and (here/'hwp_convert.py').exists() else [])
+    if 'naje' in kinds and (here/'naje_mid.py').exists(): capabilities.append('naje-mid')
     parts = urlsplit(origin)
     if parts.scheme != 'https' or not parts.hostname or origin != f'https://{parts.netloc}':
         raise ValueError('정확한 HTTPS BMAPS origin을 지정하세요 (경로/끝 슬래시 제외).')

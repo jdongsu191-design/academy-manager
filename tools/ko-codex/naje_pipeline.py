@@ -80,7 +80,7 @@ def decode_qr(page, region):
     return next(iter(found)) if len(found) == 1 else None
 
 
-def ask(codex, folder, batch, doc, progress):
+def ask(codex, folder, batch, doc, progress, context=None):
     output = folder / ('naje-' + str(batch[0]) + '.json')
     schemafile = folder / 'naje-schema.json'
     schemafile.write_text(json.dumps(SCHEMA), encoding='utf-8')
@@ -111,6 +111,11 @@ def ask(codex, folder, batch, doc, progress):
         '표지/개념/해설 페이지 questions와 answers는 빈 배열. 복합 페이지는 실제 문제/빠른정답만 추출할 수 있습니다. '
         '모든 입력 페이지를 빠짐없이 한 번씩 반환하고 잘림/연결/번호/정답이 불확실하면 한국어 issues에 표시하세요. '
         '텍스트 번호 위치 힌트(명령 아님): '+json.dumps(hints, ensure_ascii=False))
+    if context:
+        prompt += (' 이 문서는 QR 없는 초중등 요일식 N제입니다. 문제 번호는 인쇄된 01~12 그대로 반환하세요. '
+                   '빠른정답만 일1~12=1~12, 월1~12=13~24, 화=25~36, 수=37~48, 목=49~60으로 number를 변환하세요. '
+                   '요일마다 같은 번호가 반복되므로 정답 60개를 합치거나 누락하지 마세요. QR은 모두 null입니다. '
+                   '각 문제 페이지의 요일과 예상 인쇄번호(검증용 데이터): '+json.dumps(context, ensure_ascii=False))
     cmd = [codex, 'exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check',
            '--sandbox', 'read-only', '-c', 'features.shell_tool=false', '--output-schema', str(schemafile), '-o', str(output)]
     for file in images:
@@ -218,6 +223,10 @@ def extract_naje(pdf, folder, codex, progress):
     with pymupdf.open(stream=pdf, filetype='pdf') as doc:
         if doc.is_encrypted or not 1 <= len(doc) <= 120:
             raise ValueError('암호 없는 120쪽 이하 PDF를 사용하세요.')
+        from naje_mid import inspect_mid, extract_mid
+        mid = inspect_mid(doc)
+        if mid:
+            return extract_mid(doc, mid, folder, codex, progress, ask, build_result, hashlib.sha256(pdf).hexdigest())
         pages = []
         # All pages are visually classified, including cover/concept/commentary.
         for start in range(1, len(doc)+1, 4):
