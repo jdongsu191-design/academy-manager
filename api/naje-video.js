@@ -39,9 +39,9 @@ export default async function handler(req, res){
   const uid = String(body.uid || '');
   if(!/^[0-9a-f-]{36}$/.test(uid)){ res.status(400).json({ ok:false, error:'uid' }); return; }
   try {
-    const users = await sb(key, '/rest/v1/users?id=eq.' + uid + '&select=id,role,is_active');
+    const users = await sb(key, '/rest/v1/users?id=eq.' + uid + '&select=id,role,status,deleted_at');
     const user = users && users[0];
-    if(!user || user.is_active === false){ res.status(403).json({ ok:false, error:'계정 없음' }); return; }
+    if(!user || user.deleted_at || (user.status && !['active', 'approved'].includes(user.status))){ res.status(403).json({ ok:false, error:'계정 없음' }); return; }
     const staff = ['admin', 'desk', 'teacher', 'master'].includes(user.role);
 
     if(body.action === 'list'){
