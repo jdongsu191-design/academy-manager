@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · N제 등록 [v8.3.3-part]</title>
+<title>BMAPS · N제 등록 [v8.4.0-mid]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -132,7 +132,7 @@
 <body>
 
 <div class="nje-header">
-  <h1>📄 N제 등록 <span style="font-size:11px;opacity:0.6;font-weight:400">[v8.3.3-part]</span></h1>
+  <h1>📄 N제 등록 <span style="font-size:11px;opacity:0.6;font-weight:400">[v8.4.0-mid]</span></h1>
   <div style="display:flex;align-items:center;gap:10px"><div id="nje-auth-status">로그인 확인 중...</div>
     <button class="btn btn-sm" style="background:rgba(255,255,255,.15);border-color:rgba(255,255,255,.3);color:#fff" onclick="location.href='index.html'">← BMAPS</button></div>
 </div>
@@ -148,7 +148,11 @@
   <div class="card" style="margin-bottom:12px">
     <div class="card-t">1️⃣ 학년 · 폴더
       <button class="btn btn-sm" onclick="njeNewFolder()">+ 새 폴더</button>
-      <span class="hint">폴더는 교재·학기 묶음입니다 (예: 고2 미적분1). N제는 폴더 안에 둡니다</span>
+      <span class="hint" id="nje-folder-hint">폴더는 교재·학기 묶음입니다 (예: 고2 미적분1). N제는 폴더 안에 둡니다</span>
+    </div>
+    <div class="tabs" style="margin-bottom:10px">
+      <button id="nje-course-high" class="on" onclick="njeSetCourse('high')">🎓 고등 N제</button>
+      <button id="nje-course-mid" onclick="njeSetCourse('mid')">🧒 초중등 N제 (초5~중3)</button>
     </div>
     <div class="row">
       <select class="inp" id="nje-grade" onchange="njeOnGradeChange()" style="min-width:110px">
@@ -298,9 +302,10 @@
     <h3 id="nje-set-mtitle">N제 추가</h3>
     <div class="frow"><label>제목 *</label><input class="inp" id="nje-set-title" maxlength="120" placeholder="예: 고2 3주차 함수의 연속(1)"></div>
     <div class="frow"><label>학년</label><input class="inp" id="nje-set-grade" disabled></div>
+    <div class="frow" id="nje-set-level-row" style="display:none"><label>레벨</label><select class="inp" id="nje-set-level"></select></div>
     <div class="frow"><label>폴더</label><select class="inp" id="nje-set-folder"></select></div>
     <div class="frow"><label>주차</label><input class="inp" id="nje-set-week" type="number" min="1" placeholder="예: 3"></div>
-    <div class="frow"><label>과목</label><input class="inp" id="nje-set-subject" maxlength="40" placeholder="예: 미적분"></div>
+    <div class="frow"><label id="nje-set-subject-lb">과목</label><input class="inp" id="nje-set-subject" maxlength="40" placeholder="예: 미적분"></div>
     <div class="frow"><label>메모</label><input class="inp" id="nje-set-desc" maxlength="200" placeholder="(선택)"></div>
     <div class="msg err" id="nje-set-msg"></div>
     <div class="row" style="justify-content:flex-end;margin-top:6px">
@@ -324,7 +329,7 @@ const db=createClient(SUPABASE_URL,SUPABASE_KEY);
 if(typeof pdfjsLib !== 'undefined'){
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 }
-window.NJE_VERSION = "v8.3.3-part";
+window.NJE_VERSION = "v8.4.0-mid";
 console.log("NJE build:", window.NJE_VERSION);
 function _esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 
@@ -356,6 +361,18 @@ const NAJE_LEVEL_MAP = (() => {
   return map;
 })();
 
+/* ── [v8.4] 초중등 N제(course='mid') — 요일식 12문항×5일(일~목), 번호는 일1=1 … 목12=60 ── */
+const NJ_HIGH_GRADES = ['고1','고2','고3'];
+const NJ_MID_GRADES = ['초5','초6','중1','중2','중3'];
+const NJ_MID_LEVELS = { '초5':['A','B','C'], '초6':['A','B','C'], '중1':['A1','A2','B1','B2','C1','C2','C'], '중2':['A1','A2','B1','B2','C1','C2','C'], '중3':['A1','A2','B1','B2','C1','C2','C'] };
+const NJ_DAYS = ['일','월','화','수','목'];
+function njIsMid(){ return !!(window._nj && _nj.course === 'mid'); }
+function njMidDay(num){ return Math.floor((num - 1) / 12); }
+function njMidLabel(num){ return (NJ_DAYS[njMidDay(num)] || '?') + '요일 ' + ((num - 1) % 12 + 1) + '번'; }
+/* 단계 표시 — 고등은 N단계/킬러, 초중등은 요일 */
+function njStepLabel(step){ if(njIsMid()) return (NJ_DAYS[step - 1] || '?') + '요일'; return step <= 10 ? step + '단계' : '킬러'; }
+function njMidLevelFromFolder(name){ var m = String(name || '').match(/^(?:초[56]|중[123])\s*([ABC][12]?)$/); return m ? m[1] : ''; }
+
 
 const NJ = {
   PDF_SCALE: 4.0,
@@ -386,6 +403,148 @@ var currentUser = null;
 
 
 // ===== 함수 =====
+
+/* ── [v8.4] 초중등 N제 파서 ──────────────────────────────────
+   PDF 형식(초5~중3 공통): 1쪽부터 문제(좌우 2문항, 요일 첫 쪽 왼쪽 위에 요일 배너), 요일마다 01~12,
+   빠른정답 쪽(요일 → 문항 줄 → 정답 줄 표), 요일별 "정답 및 해설" 쪽(머리글 "NN | 정답 ②").
+   · 번호·유형(| … |)·난이도(중/상/최상)는 글자층에서 열마다 읽는다 → 번호 = 요일×12 + 번호(일1=1 … 목12=60)
+   · 이미지는 번호 글자 바로 위에서 시작(머리말·요일 배너 제외), 본문 마지막 글자 아래 첫 빈 띠에서 끝(줄칸 제외)
+   · 정답은 빠른정답 표를 넣고 해설 쪽 머리글과 대조해 다르면 경고. QR 은 없다(해설 영상은 파일명 규칙으로 나중에 연결) */
+function njMidClean(s){ return String(s || '').replace(/[\x00-\x1f\u00a0]/g, ' ').replace(/\s+/g, ' ').trim(); }
+async function njMidRender(page, vp){
+  const cvs = document.createElement('canvas'); cvs.width = vp.width; cvs.height = vp.height;
+  await page.render({canvasContext: cvs.getContext('2d'), viewport: vp, intent:'print'}).promise;   /* print: rAF 를 쓰지 않아 창이 가려져도 렌더된다 */
+  return cvs;
+}
+/* 좌우 열 경계 — 가운데 세로 구분선(폭의 40~60% 사이에서 높이의 절반 이상 어두운 x)을 찾고, 없으면 47.5% (이 양식은 가운데가 아니라 약간 왼쪽) */
+function njMidGutter(cvs){
+  var W = cvs.width, H = cvs.height, d = cvs.getContext('2d').getImageData(0, 0, W, H).data, hits = [];
+  for(var x = Math.floor(W * 0.4); x < Math.floor(W * 0.6); x++){
+    var n = 0, tot = 0;
+    for(var y = 0; y < H; y += 4){ var i = (y * W + x) * 4; if((d[i] + d[i+1] + d[i+2]) / 3 < 200) n++; tot++; }
+    if(n > tot / 2) hits.push(x);
+  }
+  return hits.length ? hits[Math.floor(hits.length / 2)] : Math.floor(W * 0.475);
+}
+async function njMidParse(pdf, progressText, progressBar){
+  var dayIdx = -1, lastNum = 0, quick = {}, expl = {}, warn = [];
+  window._njMidMeta = null; window._njMidWarn = warn;
+  for(let p = 1; p <= pdf.numPages; p++){
+    progressText.textContent = p + '/' + pdf.numPages + ' 페이지 분석 중...';
+    progressBar.style.width = Math.round((p - 1) / pdf.numPages * 85) + '%';
+    const page = await pdf.getPage(p);
+    const vp = page.getViewport({scale: NJ.PDF_SCALE});
+    const tc = await page.getTextContent();
+    const items = tc.items.map(function(it){ return { s:njMidClean(it.str), x:it.transform[4], y:it.transform[5], h:it.height || Math.abs(it.transform[3]) || 0 }; }).filter(function(it){ return it.s; });
+    const pageText = items.map(function(i){ return i.s; }).join(' ');
+    if(!window._njMidMeta){
+      /* 머리말(맨 위 띠)은 단어 단위로 쪼개져 있어 붙여서 읽는다: 초5A5주차약분과 통분베티 일일N제 */
+      var hdr = items.filter(function(it){ return it.y > vp.height / NJ.PDF_SCALE - 45; }).sort(function(a, b){ return a.x - b.x; }).map(function(it){ return it.s; }).join(' ').replace(/\s+/g, ' ');
+      var m1 = hdr.replace(/\s/g, '').match(/^(초[56]|중[123])([ABC][12]?)?(\d{1,2})주차/), m2 = hdr.match(/주차\s*(.*?)\s*베티/);
+      window._njMidMeta = { grade:m1 ? m1[1] : '', level:(m1 && m1[2]) ? m1[2] : '', week:m1 ? parseInt(m1[3], 10) : 0, unit:m2 ? njMidClean(m2[1]) : '', hdr:hdr };
+    }
+
+    /* 빠른정답 쪽: 요일 → 문항 줄(번호 6개) → 정답 줄(답 6개) */
+    if(/빠른정답/.test(pageText)){
+      const cvs = await njMidRender(page, vp);
+      if(!najeQuickAnswerDataUrl){
+        var qaCanvas = document.createElement('canvas'), qaW = 800, qaH = Math.floor(cvs.height * qaW / cvs.width);
+        qaCanvas.width = qaW; qaCanvas.height = qaH;
+        qaCanvas.getContext('2d').drawImage(cvs, 0, 0, qaW, qaH);
+        najeQuickAnswerDataUrl = qaCanvas.toDataURL('image/jpeg', 0.85);
+        try { sessionStorage.setItem('najeQuickAnswerDataUrl', najeQuickAnswerDataUrl); } catch(e) {}
+      }
+      var sorted = items.slice().sort(function(a, b){ var dy = b.y - a.y; return Math.abs(dy) > 3 ? dy : a.x - b.x; });
+      var day = -1, mode = '', qn = [], arow = [];
+      /* 정답 줄은 끝에서 한 번에 나눈다 — 복수정답 "②, ③" 이 "②," "③" 또는 "②" "," "③" 으로 쪼개져 오므로 쉼표로 먼저 붙인다 */
+      function flushRow(){
+        if(mode !== 'a' || day < 0 || !arow.length){ arow = []; return; }
+        var toks = arow.join(' ').replace(/\s*,\s*/g, ',').split(/\s+/).filter(Boolean);
+        toks.forEach(function(t, i){ var q = qn[i]; if(q) quick[day * 12 + q] = t.replace(/,/g, ', '); });
+        arow = [];
+      }
+      sorted.forEach(function(it){
+        var s = it.s;
+        if(NJ_DAYS.indexOf(s) >= 0){ flushRow(); day = NJ_DAYS.indexOf(s); mode = ''; return; }
+        if(s === '문항'){ flushRow(); mode = 'q'; qn = []; return; }
+        if(s === '정답'){ flushRow(); mode = 'a'; return; }
+        if(mode === 'q'){ if(/^\d{1,2}$/.test(s)) qn.push(parseInt(s, 10)); return; }
+        if(mode === 'a' && day >= 0 && arow.length < qn.length + 2) arow.push(s);
+      });
+      flushRow();
+      continue;
+    }
+
+    /* 정답 및 해설 쪽: "일요일 정답 및 해설" … "01 | 정답 ②" — 교차검증용 */
+    if(/정답\s*및\s*해설/.test(pageText)){
+      var cur = -1, re = /([일월화수목])요일\s*정답\s*및\s*해설|(\d{1,2})\s*[|｜]\s*정답\s*([①-⑤](?:\s*,\s*[①-⑤])*|[^\s|｜]+)/g, mm;
+      while((mm = re.exec(pageText))){ if(mm[1]) cur = NJ_DAYS.indexOf(mm[1]); else if(cur >= 0) expl[cur * 12 + parseInt(mm[2], 10)] = njMidClean(mm[3]).replace(/\s*,\s*/g, ', '); }
+      continue;
+    }
+
+    /* 문제 쪽 */
+    const cvs = await njMidRender(page, vp);
+    const W = cvs.width, H = cvs.height, midX = njMidGutter(cvs);
+    var banner = items.find(function(it){ return NJ_DAYS.indexOf(it.s) >= 0 && it.h >= 12; });
+    if(banner) dayIdx = NJ_DAYS.indexOf(banner.s);
+    [0, 1].forEach(function(side){
+      var x1 = side ? midX : 0, x2 = side ? W : midX;
+      var col = items.filter(function(it){ var vx = vp.convertToViewportPoint(it.x, it.y)[0]; return vx >= x1 && vx < x2; });
+      /* 줄 묶기(같은 y ±3) — 번호 "01" 은 유형 "| … |" 과 같은 줄에 올 수 있다 */
+      var lines = [];
+      col.slice().sort(function(a, b){ var dy = b.y - a.y; return Math.abs(dy) > 3 ? dy : a.x - b.x; }).forEach(function(it){
+        var L = lines[lines.length - 1];
+        if(L && Math.abs(L.y - it.y) <= 3){ L.text += ' ' + it.s; L.h = Math.max(L.h, it.h); L.items.push(it); }
+        else lines.push({ y:it.y, x:it.x, h:it.h, text:it.s, items:[it] });
+      });
+      var numLine = lines.find(function(L){ return /^(0[1-9]|1[0-2])(\s|$)/.test(L.text) && L.items[0].h >= 12; }) || null;
+      var numIt = numLine ? numLine.items[0] : null;
+      if(!numIt && !col.some(function(it){ return /[①-⑤]/.test(it.s); })){ console.log('[N제 초중등] p' + p + (side ? ' 우' : ' 좌') + ' 빈 열 — 건너뜀'); return; }
+      var dayNo = numIt ? parseInt(numIt.s, 10) : (lastNum % 12) + 1;
+      if(!banner && numIt && dayNo === 1 && lastNum > 0 && lastNum % 12 === 0) dayIdx++;   /* 배너를 못 읽은 경우 01 에서 요일을 넘긴다 */
+      if(dayIdx < 0) dayIdx = 0;
+      var number = dayIdx * 12 + dayNo;
+      if(number <= lastNum){ warn.push(p + '쪽 ' + (side ? '오른쪽' : '왼쪽') + ' 번호 ' + (numIt ? numIt.s : '?') + ' 이(가) 순서에 맞지 않아 ' + (lastNum + 1) + '번으로 두었습니다'); number = lastNum + 1; dayNo = (number - 1) % 12 + 1; dayIdx = njMidDay(number); }
+      lastNum = number;
+      var topic = '', diff = '';
+      if(numIt){
+        lines.forEach(function(L){
+          /* 번호 글자가 커서 유형 "| … |" 줄은 번호 기준선보다 위(같은 행)에 있다 */
+          if(L.y > numIt.y + numIt.h || L.y < numIt.y - 40) return;
+          var t = L.text.match(/\|\s*(.+?)\s*\|/); if(t && !topic) topic = t[1];
+          var d = L.text.replace(/^(0[1-9]|1[0-2])\s*/, '').replace(/\|.*\|/, '').trim().match(/^(하|중|상|최상)$/); if(d && !diff) diff = d[1];
+        });
+      }
+      /* 자르기 — 위: 번호 글자 위(머리말·배너 제외), 아래: 본문 마지막 글자(머리말·바닥글 제외) 아래 첫 빈 띠 */
+      var topY = numIt ? Math.max(0, Math.round(vp.convertToViewportPoint(numIt.x, numIt.y + numIt.h)[1]) - 12) : Math.round(H * NJ.HEADER_RATIO);
+      var bodyBottom = topY;
+      col.forEach(function(it){
+        if(numIt && it.y > numIt.y) return;
+        var vy = vp.convertToViewportPoint(it.x, it.y - it.h * 0.3)[1];
+        if(vy > H * 0.93) return;
+        if(vy > bodyBottom) bodyBottom = vy;
+      });
+      var colCvs = njCrop(cvs, x1, x2, 0, H), colData = colCvs.getContext('2d').getImageData(0, 0, x2 - x1, H);
+      var scanFrom = Math.min(H - 1, Math.round(bodyBottom) + 4);
+      var lineY = njFindLineStart(colData, x2 - x1, 0, x2 - x1, scanFrom, H);
+      var cutY = Math.min(H, Math.max(topY + 60, (lineY < H ? lineY : scanFrom) + 24));
+      var fin = njCrop(cvs, x1, x2, topY, cutY);
+      console.log('[N제 초중등] p' + p + (side ? ' 우 ' : ' 좌 ') + njMidLabel(number) + ' (' + number + ') 번호글자h=' + (numIt ? numIt.h.toFixed(1) : '-') + ' top=' + topY + ' cut=' + cutY + ' 유형=' + topic + ' 난이도=' + diff);
+      najeExtractedProblems.push({ number:number, canvas:fin, qrUrl:null, dataUrl:fin.toDataURL('image/jpeg', 0.92), pageNum:p, side:side ? 'right' : 'left',
+        level_name:NJ_DAYS[dayIdx] + '요일', level_type:'', step:dayIdx + 1, dayIdx:dayIdx, dayNo:dayNo, topic:topic, difficulty:diff });
+    });
+  }
+  /* 정답 합치기: 빠른정답 우선, 해설 쪽과 다르면 경고 */
+  var keys = {}; Object.keys(quick).forEach(function(k){ keys[k] = 1; }); Object.keys(expl).forEach(function(k){ keys[k] = 1; });
+  Object.keys(keys).map(Number).sort(function(a, b){ return a - b; }).forEach(function(n){
+    var a = quick[n], b = expl[n];
+    if(a && b && njNormAns(a) !== njNormAns(b)) warn.push(njMidLabel(n) + ' 정답이 빠른정답(' + a + ')과 해설(' + b + ')에서 다릅니다 — 빠른정답을 넣었습니다. 확인하세요');
+    najeAnswerMap[n] = a || b;
+  });
+  if(!Object.keys(quick).length) warn.push('빠른정답 표를 읽지 못했습니다' + (Object.keys(expl).length ? ' — 해설 쪽 정답을 넣었습니다' : ''));
+  else if(!Object.keys(expl).length) warn.push('해설 쪽에서 정답을 읽지 못해 빠른정답과 교차검증을 못 했습니다');
+  console.log('[N제 초중등] 문항', najeExtractedProblems.length, '빠른정답', Object.keys(quick).length, '해설정답', Object.keys(expl).length, '경고', warn.length, window._njMidMeta);
+}
 
 async function startNajePdfLoad(file, mode){
   mode = mode||_najeMode||'teacher';
@@ -422,6 +581,9 @@ async function startNajePdfLoad(file, mode){
     const pdf = await pdfjsLib.getDocument({data: ab}).promise;
     let num = 1;
 
+    if(njIsMid()){
+      await njMidParse(pdf, progressText, progressBar);
+    } else
     for(let p = 2; p <= pdf.numPages; p++){
       progressText.textContent = p + '/' + pdf.numPages + ' 페이지 분석 중...';
       progressBar.style.width = Math.round((p-2)/(pdf.numPages-1) * 85) + '%';
@@ -995,7 +1157,7 @@ function showNajePreview(problems, forceOpen){
       const borderC = isOpen ? 'var(--primary)' : 'var(--border)';
       const hdrBg   = isOpen ? '#EBF5FF' : '#f9fafb';
       const tagBg   = isOpen ? 'var(--primary)' : '#64748b';
-      const stepTxt = g.step <= 10 ? g.step+'단계' : '킬러';
+      const stepTxt = njStepLabel(g.step);
       const chevron = isOpen ? '\u25B2' : '\u25BC';
       const chevC   = isOpen ? 'var(--primary)' : '#9ca3af';
       const qrBadge = qrN > 0 ? '<span style="background:#d1fae5;color:#10b981;padding:2px 6px;border-radius:100px;font-weight:600;white-space:nowrap;">\uD83D\uDCF9'+qrN+'</span>' : '';
@@ -1129,6 +1291,7 @@ function njFindLineStart(imgData, W, x1, x2, startY, endY){
 }
 
 function getLevelInfo(num){
+  if(njIsMid()){ var mi = getLevelInfoByNum(num); return {level_name:mi.name, level_type:mi.type, step:mi.step}; }
   const info = NAJE_LEVEL_MAP[num];
   return info ? {level_name:info.name, level_type:info.type, step:info.step} : {level_name:'', level_type:'', step:0};
 }
@@ -1353,6 +1516,7 @@ function buildAnswerSections(nums, answersMap){
 function closeImgViewer(){document.getElementById('imgViewer').classList.remove('open');}
 
 function getLevelInfoByNum(num){
+  if(njIsMid()){ var d = njMidDay(num); return (d >= 0 && d < 5) ? {name:NJ_DAYS[d] + '요일', type:'', step:d + 1} : {name:'', type:'', step:0}; }
   if(NAJE_LEVEL_MAP[num]) return NAJE_LEVEL_MAP[num];
   if(num >= 81) return {name:NAJE_KILLER_NAME, type:NAJE_KILLER_TYPE, step:NAJE_KILLER_STEP};
   return {name:'', type:'', step:0};
@@ -1395,7 +1559,7 @@ function editPendingAnswer(num){
    · 정답·해설 표 편집 · 저장된 문항 이미지 보기 · 응시 현황(naje_submissions, RPC)
    · 파서(startNajePdfLoad · showNajePreview · openAssignAnswerModal)는 그대로 쓴다
 ══════════════════════════════════════════════════════════ */
-var _nj = { user:null, grade:'', folder:'', folders:[], sets:[], set:null, problems:[], tab:'p', busy:false, editing:null };
+var _nj = { user:null, course:'high', grade:'', folder:'', folders:[], sets:[], set:null, problems:[], tab:'p', busy:false, editing:null };
 function $id(id){ return document.getElementById(id); }
 function njMsg(id, t, bad){ var el = $id(id); if(!el) return; el.textContent = t || ''; el.classList.toggle('err', !!bad); }
 function njNatural(a, b){ try { return String(a||'').localeCompare(String(b||''), 'ko-KR', { numeric:true, sensitivity:'base' }); } catch(e){ return 0; } }
@@ -1408,7 +1572,7 @@ async function njRpc(name, args){
 /* ── 1️⃣ 학년 · 폴더 ─────────────────────────────────────── */
 async function njeLoadFolders(grade){
   var sel = $id('nje-folder');
-  if(!(grade && ['고1','고2','고3'].includes(grade))){
+  if(!(grade && NJ_HIGH_GRADES.concat(NJ_MID_GRADES).includes(grade))){
     sel.disabled = true; sel.innerHTML = '<option value="">← 학년을 먼저 고르세요</option>'; _nj.folders = []; return;
   }
   var names = {};
@@ -1421,6 +1585,22 @@ async function njeLoadFolders(grade){
     + _nj.folders.map(function(n){ return '<option value="' + _esc(n) + '">📁 ' + _esc(n) + '</option>'; }).join('');
   sel.value = (prev && [].some.call(sel.options, function(o){ return o.value === prev; })) ? prev : '__all__';
 }
+/* [v8.4] 고등 ↔ 초중등 전환 — 학년 목록·폴더 안내·단계명 탭만 바뀌고 나머지 흐름은 같다 */
+function njeSetCourse(c, keep){
+  if(_nj.busy) return;
+  _nj.course = (c === 'mid') ? 'mid' : 'high';
+  var mid = njIsMid();
+  $id('nje-course-high').classList.toggle('on', !mid);
+  $id('nje-course-mid').classList.toggle('on', mid);
+  var gs = $id('nje-grade');
+  gs.innerHTML = '<option value="">학년 선택</option>' + (mid ? NJ_MID_GRADES : NJ_HIGH_GRADES).map(function(g){ return '<option value="' + g + '">' + g + '</option>'; }).join('');
+  $id('nje-folder-hint').textContent = mid ? '폴더는 학년+레벨 묶음입니다 (예: 초5A, 중2B1). N제는 주차마다 하나씩 폴더 안에 둡니다 · 분석은 기존 분석(브라우저)으로 합니다'
+    : '폴더는 교재·학기 묶음입니다 (예: 고2 미적분1). N제는 폴더 안에 둡니다';
+  $id('nje-tab-l').style.display = mid ? 'none' : '';
+  if(keep) return;
+  _nj.grade = ''; gs.value = ''; _nj.set = null; $id('nje-editor').style.display = 'none';
+  njeLoadFolders(''); njeLoadSets();
+}
 async function njeOnGradeChange(){
   _nj.grade = $id('nje-grade').value;
   _nj.set = null; $id('nje-editor').style.display = 'none';
@@ -1429,7 +1609,7 @@ async function njeOnGradeChange(){
 }
 async function njeNewFolder(){
   if(!_nj.grade){ alert('학년을 먼저 고르세요'); return; }
-  var name = prompt(_nj.grade + ' 새 폴더 이름 (예: 고2 미적분1 (복습+1~12주차))');
+  var name = prompt(_nj.grade + ' 새 폴더 이름 ' + (njIsMid() ? '(학년+레벨 — 예: ' + _nj.grade + (NJ_MID_LEVELS[_nj.grade] || ['A'])[0] + ')' : '(예: 고2 미적분1 (복습+1~12주차))'));
   if(name === null) return;
   name = name.trim(); if(!name){ alert('이름을 입력하세요'); return; }
   if(_nj.folders.indexOf(name) >= 0){ alert('이미 있는 폴더입니다'); $id('nje-folder').value = name; njeLoadSets(); return; }
@@ -1447,7 +1627,7 @@ async function njeLoadSets(){
   _nj.folder = $id('nje-folder').value;
   box.innerHTML = '<div class="empty">불러오는 중...</div>';
   try {
-    var q = db.from('naje_sets').select('*').eq('target_grade', _nj.grade);
+    var q = db.from('naje_sets').select('*').eq('target_grade', _nj.grade).eq('course', _nj.course);
     if(_nj.folder === '') q = q.is('folder_name', null);
     else if(_nj.folder !== '__all__') q = q.eq('folder_name', _nj.folder);
     var r = await q; if(r.error) throw r.error;
@@ -1482,7 +1662,7 @@ function njeRenderSets(){
       : (t.ans < t.n ? '<span class="ex-badge bg-warn">정답 ' + t.ans + '/' + t.n + '</span>' : '<span class="ex-badge bg-ok">정답 완료</span>');
     return '<div class="ex-card ' + (_nj.set && _nj.set.id === x.id ? 'on' : '') + '" onclick="njeOpenSet(\'' + x.id + '\')">'
       + '<div class="ex-name">' + _esc(x.title) + '</div>'
-      + '<div class="ex-meta">' + badge + (x.week_number ? '<span class="ex-badge bg-blue">' + x.week_number + '주차</span>' : '')
+      + '<div class="ex-meta">' + badge + (x.week_number ? '<span class="ex-badge bg-blue">' + x.week_number + '주차</span>' : '') + (x.level ? '<span class="ex-badge bg-draft">' + _esc(x.level) + '</span>' : '')
         + (x.folder_name && _nj.folder === '__all__' ? '<span class="ex-badge bg-draft">📁 ' + _esc(x.folder_name) + '</span>' : '') + '</div>'
       + '<div class="ex-meta">문항 ' + t.n + ' · QR ' + t.qr + ' · 배정 ' + t.asg + '명</div>'
       + '<div class="ex-meta">제출 ' + t.done + (t.ing ? ' · 응시 중 ' + t.ing : '') + '</div>'
@@ -1496,6 +1676,13 @@ function njeOpenSetModal(set){
   $id('nje-set-mtitle').textContent = set ? 'N제 정보 수정' : 'N제 추가';
   $id('nje-set-title').value = set ? (set.title||'') : '';
   $id('nje-set-grade').value = _nj.grade;
+  var mid = njIsMid(), lsel = $id('nje-set-level');
+  $id('nje-set-level-row').style.display = mid ? '' : 'none';
+  lsel.innerHTML = '<option value="">레벨 없음 (복습 등)</option>' + (NJ_MID_LEVELS[_nj.grade] || []).map(function(l){ return '<option value="' + l + '">' + l + '</option>'; }).join('');
+  lsel.value = set ? (set.level || '') : (mid ? njMidLevelFromFolder(_nj.folder) : '');
+  $id('nje-set-subject-lb').textContent = mid ? '단원명' : '과목';
+  $id('nje-set-subject').placeholder = mid ? '예: 약분과 통분' : '예: 미적분';
+  $id('nje-set-title').placeholder = mid ? '예: 초5A 5주차 약분과 통분' : '예: 고2 3주차 함수의 연속(1)';
   var fsel = $id('nje-set-folder');
   fsel.innerHTML = '<option value="">📂 미분류</option>' + _nj.folders.map(function(n){ return '<option value="' + _esc(n) + '">📁 ' + _esc(n) + '</option>'; }).join('');
   fsel.value = set ? (set.folder_name || '') : (_nj.folder && _nj.folder !== '__all__' ? _nj.folder : '');
@@ -1510,6 +1697,7 @@ async function njeSaveSet(){
   var title = $id('nje-set-title').value.trim();
   if(!title){ njMsg('nje-set-msg', '제목을 입력하세요', true); return; }
   var payload = { title:title, target_grade:_nj.grade, folder_name:$id('nje-set-folder').value || null,
+    course:_nj.course, level: njIsMid() ? ($id('nje-set-level').value || null) : null,
     week_number: parseInt($id('nje-set-week').value, 10) || null, subject:$id('nje-set-subject').value.trim() || null,
     description:$id('nje-set-desc').value.trim() || null };
   var btn = $id('nje-set-save'); btn.disabled = true; btn.textContent = '저장중...';
@@ -1555,19 +1743,20 @@ async function njeOpenSet(id){
 }
 function njeRenderBadge(){
   var x = _nj.set; if(!x) return; var t = x._st || {};
-  $id('nje-editor-badge').innerHTML = '<span class="hint">' + x.target_grade + (x.folder_name ? ' · 📁 ' + _esc(x.folder_name) : '') + (x.week_number ? ' · ' + x.week_number + '주차' : '')
+  $id('nje-editor-badge').innerHTML = '<span class="hint">' + x.target_grade + (x.level ? ' ' + _esc(x.level) : '') + (x.folder_name ? ' · 📁 ' + _esc(x.folder_name) : '') + (x.week_number ? ' · ' + x.week_number + '주차' : '')
     + ' · 문항 ' + t.n + ' · 정답 ' + t.ans + ' · 배정 ' + t.asg + '명 · 제출 ' + t.done + '</span>';
 }
 async function njeLoadProblems(){
   _nj.problems = [];
   if(!_nj.set) return;
-  var r = await db.from('naje_problems').select('id,problem_number,level_name,level_type,image_url,qr_url,correct_answer').eq('set_id', _nj.set.id).order('problem_number');
+  var r = await db.from('naje_problems').select('id,problem_number,level_name,level_type,image_url,qr_url,correct_answer,day_idx,day_number,topic,difficulty').eq('set_id', _nj.set.id).order('problem_number');
   if(!r.error) _nj.problems = r.data || [];
   njeRenderKeys();
   njeRenderLevels();
   $id('nje-saved-sum').textContent = _nj.problems.length ? ('저장된 문항 ' + _nj.problems.length + '개') : '저장된 문항 없음';
 }
 function njeTab(t){
+  if(t === 'l' && njIsMid()) t = 'p';
   _nj.tab = t;
   ['p','q','s','l'].forEach(function(k){ $id('nje-tab-' + k).classList.toggle('on', k === t); $id('nje-pane-' + k).style.display = (k === t) ? '' : 'none'; });
   if(t === 's') njeLoadSubs();
@@ -1588,11 +1777,27 @@ function njeRenderCheck(){
   var missing = []; for(var n=1;n<=maxN;n++) if(nums.indexOf(n) < 0) missing.push(n);
   if(missing.length) add('bad', '✘ 빠진 번호: ' + missing.join(', ') + ' — 미리보기에서 오인식 문항을 지우면 번호가 밀립니다. 확인하세요');
   var groups = najeGroupByStep(rows);
-  add('ok', '✔ 단계 구성: ' + groups.map(function(g){ return (g.step <= 10 ? g.step + '단계' : '킬러') + ' ' + g.problems.length + '문항'; }).join(' · '));
-  var last = groups[groups.length-1];
-  if(last && last.step <= 10 && last.problems.length !== 8) add('warn', '⚠ 마지막 ' + last.step + '단계가 ' + last.problems.length + '문항입니다 (보통 8문항)');
-  var qr = rows.filter(function(p){ return p.qrUrl; }).length;
-  add(qr ? 'ok' : 'warn', (qr ? '✔' : '⚠') + ' 해설 QR ' + qr + '개' + (qr < rows.length ? ' — 없는 문항 ' + (rows.length - qr) + '개 (PDF 에 QR 이 없으면 정상)' : ''));
+  if(njIsMid()){
+    var ok60 = rows.length === 60 && groups.length === 5 && groups.every(function(g){ return g.problems.length === 12; });
+    add(ok60 ? 'ok' : 'warn', (ok60 ? '✔' : '⚠') + ' 요일 구성: ' + groups.map(function(g){ return njStepLabel(g.step) + ' ' + g.problems.length; }).join(' · ') + (ok60 ? '' : ' (요일마다 12문항, 모두 60문항이어야 합니다)'));
+    var meta = window._njMidMeta, st = _nj.set || {};
+    if(meta){
+      var mm = [];
+      if(meta.grade && st.target_grade && meta.grade !== st.target_grade) mm.push('학년 ' + meta.grade + ' ≠ ' + st.target_grade);
+      if((meta.level || '') !== (st.level || '')) mm.push('레벨 ' + (meta.level || '없음') + ' ≠ ' + (st.level || '없음'));
+      if(meta.week && st.week_number && meta.week !== st.week_number) mm.push('주차 ' + meta.week + ' ≠ ' + st.week_number);
+      add(mm.length ? 'bad' : 'ok', (mm.length ? '✘ PDF 머리말과 N제 정보가 다릅니다: ' + mm.join(', ') + ' — [⚙ N제 정보] 에서 맞추거나 다른 PDF 인지 확인하세요' : '✔ PDF 머리말 ' + meta.grade + (meta.level || '') + ' ' + meta.week + '주차 ' + (meta.unit || '') + ' — N제 정보와 일치'));
+    }
+    var multi = Object.keys(najeAnswerMap).filter(function(n){ return /,/.test(najeAnswerMap[n] || ''); });
+    if(multi.length) add('ok', '✔ 복수정답 ' + multi.length + '개: ' + multi.map(function(n){ return njMidLabel(+n) + ' ' + najeAnswerMap[n]; }).join(' · '));
+    (window._njMidWarn || []).forEach(function(w){ add('warn', '⚠ ' + w); });
+  } else {
+    add('ok', '✔ 단계 구성: ' + groups.map(function(g){ return njStepLabel(g.step) + ' ' + g.problems.length + '문항'; }).join(' · '));
+    var last = groups[groups.length-1];
+    if(last && last.step <= 10 && last.problems.length !== 8) add('warn', '⚠ 마지막 ' + last.step + '단계가 ' + last.problems.length + '문항입니다 (보통 8문항)');
+    var qr = rows.filter(function(p){ return p.qrUrl; }).length;
+    add(qr ? 'ok' : 'warn', (qr ? '✔' : '⚠') + ' 해설 QR ' + qr + '개' + (qr < rows.length ? ' — 없는 문항 ' + (rows.length - qr) + '개 (PDF 에 QR 이 없으면 정상)' : ''));
+  }
   var ans = Object.keys(najeAnswerMap).map(Number).filter(function(n){ return n >= 1 && n <= maxN && najeAnswerMap[n]; });   /* 빈 정답('')은 세지 않는다 */
   if(!ans.length) add('warn', '⚠ 정답을 못 읽었습니다 — [🤖 정답 AI 인식] 으로 빠른정답 이미지를 읽히거나, 적용 뒤 [정답 · 해설] 탭에서 입력하세요');
   else {
@@ -1823,9 +2028,11 @@ async function njeApply(){
         var url = up.url;
         var old = byNo[p.number] || {};
         var lv = keepLevel(p.number, p);
-        inserts.push({ set_id:setId, problem_number:p.number, level_name:lv.level_name, level_type:lv.level_type,
+        var row = { set_id:setId, problem_number:p.number, level_name:lv.level_name, level_type:lv.level_type,
           image_url:url, page_number:p.pageNum, qr_url: oQr ? (p.qrUrl || null) : (old.qr_url || null),
-          correct_answer: oAns ? (najeAnswerMap[p.number] || old.correct_answer || null) : (old.correct_answer || null) });
+          correct_answer: oAns ? (najeAnswerMap[p.number] || old.correct_answer || null) : (old.correct_answer || null) };
+        if(njIsMid()){ row.level_name = p.level_name || lv.level_name; row.level_type = null; row.day_idx = p.dayIdx; row.day_number = p.dayNo; row.topic = p.topic || null; row.difficulty = p.difficulty || null; }
+        inserts.push(row);
       }
       txt.textContent = '문항 저장 중...'; bar.style.width = '88%';
       var d = await db.from('naje_problems').delete().eq('set_id', setId); if(d.error) throw d.error;
@@ -1877,7 +2084,7 @@ function njeShowSaved(){
   var groups = najeGroupByStep(_nj.problems);
   box.innerHTML = groups.map(function(g){
     return '<div style="padding:8px 10px 0"><div style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:800;color:#1a1a2e;margin-bottom:4px">'
-      + '<span style="background:#1a1a2e;color:#fff;border-radius:6px;padding:2px 8px;font-size:11px">' + (g.step <= 10 ? g.step + '단계' : '킬러') + '</span>'
+      + '<span style="background:#1a1a2e;color:#fff;border-radius:6px;padding:2px 8px;font-size:11px">' + (njStepLabel(g.step)) + '</span>'
       + najeStageIcon(g.name) + ' ' + _esc(g.name) + ' <span class="hint">' + g.problems.length + '문항</span></div></div>'
       + '<div class="sv-grid">' + g.problems.map(function(p){
         return '<div class="sv-card"><div class="h"><span>' + p.problem_number + '번</span><span style="display:flex;gap:4px;align-items:center">'
@@ -1901,11 +2108,12 @@ async function njeDeleteProblem(id, no){
 function njeRenderKeys(){
   var t = $id('nje-qt'); if(!t) return;
   if(!_nj.problems.length){ t.innerHTML = '<tbody><tr><td class="empty">문항이 없습니다. [PDF 가져오기] 에서 분석해 적용하세요.</td></tr></tbody>'; $id('nje-q-sum').textContent = ''; return; }
-  t.innerHTML = '<thead><tr><th style="width:60px">번호</th><th style="width:110px">단계</th><th style="width:140px">정답</th><th>해설 영상 (유튜브 주소)</th></tr></thead><tbody>'
+  var mid = njIsMid();
+  t.innerHTML = '<thead><tr><th style="width:60px">번호</th><th style="width:' + (mid ? 260 : 110) + 'px">' + (mid ? '요일 · 유형' : '단계') + '</th><th style="width:140px">정답</th><th>' + (mid ? '해설 영상 (mp4 주소 · 나중에 자동 연결)' : '해설 영상 (유튜브 주소)') + '</th></tr></thead><tbody>'
     + _nj.problems.map(function(p){
       var info = getLevelInfoByNum(p.problem_number);
       return '<tr><td style="font-weight:800;text-align:center">' + p.problem_number + '</td>'
-        + '<td class="hint">' + (info.step <= 10 ? info.step + '단계' : '킬러') + ' ' + _esc(p.level_name || info.name) + '</td>'
+        + '<td class="hint">' + (mid ? njStepLabel(info.step) + ' ' + (p.day_number || ((p.problem_number - 1) % 12 + 1)) + '번' + (p.topic ? ' · ' + _esc(p.topic) : '') + (p.difficulty ? ' (' + _esc(p.difficulty) + ')' : '') : njStepLabel(info.step) + ' ' + _esc(p.level_name || info.name)) + '</td>'
         + '<td><input class="inp nje-k" data-id="' + p.id + '" data-f="correct_answer" value="' + _esc(p.correct_answer || '') + '" placeholder="① 또는 16"></td>'
         + '<td><input class="inp nje-k" data-id="' + p.id + '" data-f="qr_url" value="' + _esc(p.qr_url || '') + '" placeholder="https://youtu.be/..."></td></tr>';
     }).join('') + '</tbody>';
@@ -1957,7 +2165,7 @@ function njeRenderLevels(){
   if(!rows.length){ t.innerHTML = '<tbody><tr><td class="empty">문항이 없습니다. [PDF 가져오기] 에서 분석해 적용하세요.</td></tr></tbody>'; $id('nje-l-sum').textContent = ''; return; }
   t.innerHTML = '<thead><tr><th style="width:70px">단계</th><th style="width:90px">문항</th><th>단계명</th><th style="width:110px">유형</th><th style="width:120px">기본 이름</th></tr></thead><tbody>'
     + rows.map(function(r){
-      return '<tr><td style="font-weight:800;text-align:center">' + (r.step <= 10 ? r.step + '단계' : '킬러') + '</td>'
+      return '<tr><td style="font-weight:800;text-align:center">' + (njStepLabel(r.step)) + '</td>'
         + '<td class="hint" style="text-align:center">' + (r.from === r.to ? r.from + '번' : r.from + '~' + r.to + '번') + ' (' + r.n + ')</td>'
         + '<td><input class="inp nje-l" data-step="' + r.step + '" data-f="level_name" value="' + _esc(r.name) + '" maxlength="40" placeholder="예: 내신3점"></td>'
         + '<td><select class="inp nje-l" data-step="' + r.step + '" data-f="level_type">' + ['내신','모고'].map(function(x){ return '<option' + (x === r.type ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></td>'
@@ -1979,7 +2187,7 @@ async function njeSaveLevels(){
   rows.forEach(function(r){
     var nm = document.querySelector('#nje-lt .nje-l[data-step="' + r.step + '"][data-f="level_name"]'), tp = document.querySelector('#nje-lt .nje-l[data-step="' + r.step + '"][data-f="level_type"]');
     var name = nm ? nm.value.trim() : r.name, type = tp ? tp.value : r.type;
-    if(!name){ njMsg('nje-l-msg', (r.step <= 10 ? r.step + '단계' : '킬러') + ' 이름이 비었습니다', true); changes = null; return; }
+    if(!name){ njMsg('nje-l-msg', (njStepLabel(r.step)) + ' 이름이 비었습니다', true); changes = null; return; }
     if(name !== r.name || type !== r.type) changes.push({ step:r.step, from:r.from, to:r.to, name:name, type:type });
   });
   if(!changes) return;
@@ -2012,7 +2220,7 @@ async function njeLoadSubs(){
         var at = r.submitted_at ? String(r.submitted_at).replace('T',' ').slice(0,16) : '';
         var st = r.submitted_at ? '제출' : '<b style="color:#b91c1c">응시 중</b>';
         return '<tr><td><b>' + _esc(r.name) + '</b></td><td>' + _esc(r.school||'') + '</td><td>' + _esc(r.grade||'') + '</td>'
-          + '<td>' + (r.step <= 10 ? r.step + '단계' : '킬러') + ' <span class="hint">' + _esc(r.step_name||'') + '</span></td><td>' + st + '</td>'
+          + '<td>' + (njStepLabel(r.step)) + ' <span class="hint">' + _esc(r.step_name||'') + '</span></td><td>' + st + '</td>'
           + '<td>' + (r.correct_count != null ? '<b>' + r.correct_count + '</b> / ' + (r.graded != null ? r.graded : r.total) : '') + '</td>'
           + '<td>' + _esc(at) + '</td><td>' + (r.away_count||0) + '</td>'
           + '<td><button class="btn btn-sm btn-danger" onclick="njeReset(\'' + r.student_id + '\',' + r.step + ',\'' + _esc(r.name).replace(/'/g,"\\'") + '\')">초기화</button></td></tr>';
@@ -2020,7 +2228,7 @@ async function njeLoadSubs(){
   } catch(e){ t.innerHTML = '<tbody><tr><td class="empty" style="color:#dc2626">불러오기 실패: ' + _esc(e.message||e) + '</td></tr></tbody>'; }
 }
 async function njeReset(studentId, step, name){
-  var reason = prompt(name + ' 학생의 ' + (step <= 10 ? step + '단계' : '킬러') + ' 응시를 초기화합니다.\n사유를 입력하세요 (기록에 남습니다)');
+  var reason = prompt(name + ' 학생의 ' + (njStepLabel(step)) + ' 응시를 초기화합니다.\n사유를 입력하세요 (기록에 남습니다)');
   if(reason === null) return;
   try {
     var r = await njRpc('naje_sub_reset', { p_actor_id:_nj.user.id, p_set_id:_nj.set.id, p_student_id:studentId, p_step:step, p_reason:reason });
@@ -2044,7 +2252,8 @@ async function njeBoot(){
     main.style.display = 'block';
     /* BMAPS '이 폴더에 등록' 에서 넘어온 학년·폴더 */
     var qs = new URLSearchParams(location.search), g = qs.get('grade') || '', f = qs.get('folder') || '';
-    if(g && ['고1','고2','고3'].includes(g)){
+    if(g && NJ_HIGH_GRADES.concat(NJ_MID_GRADES).includes(g)){
+      if(NJ_MID_GRADES.includes(g)) njeSetCourse('mid', true);
       $id('nje-grade').value = g; _nj.grade = g;
       await njeLoadFolders(g);
       var fsel = $id('nje-folder');

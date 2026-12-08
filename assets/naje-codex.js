@@ -136,7 +136,7 @@
   }
   startNajePdfLoad = async function (selected, mode) {
     if(running || _nj.busy)return;
-    if($('njc-engine').value==='legacy'){clearDraft();return legacyLoad(selected,mode);}
+    if($('njc-engine').value==='legacy' || (typeof njIsMid==='function' && njIsMid())){clearDraft();return legacyLoad(selected,mode);}   // 초중등(course=mid)은 아직 Codex 미지원 → 브라우저 파서
     if(!selected || !/\.pdf$/i.test(selected.name) || selected.size>30*1024*1024){message('30MB 이하 PDF를 선택하세요.');return;}
     _najeMode='admin';clearDraft();file=selected;await analyze(false);
   };
@@ -152,7 +152,7 @@
     return apply.apply(this,arguments);
   };
   openAssignAnswerModal = function (mode) {
-    if(!reviewed){if($('njc-engine').value==='legacy')return legacyAnswers(mode);message('PDF를 Codex로 분석한 뒤 정답을 확인하세요.');return;}
+    if(!reviewed){if($('njc-engine').value==='legacy' || (typeof njIsMid==='function' && njIsMid()))return legacyAnswers(mode);message('PDF를 Codex로 분석한 뒤 정답을 확인하세요.');return;}
     // Keep the existing answer review/edit modal, without a second Gemini call.
     const old=$('modal-assign-answer');if(old)old.remove();
     const modal=document.createElement('div');modal.id='modal-assign-answer';modal.className='modal-backdrop open';
