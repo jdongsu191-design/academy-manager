@@ -3,7 +3,7 @@
 // POST /api/naje-video  { action:'list', uid, prefix }      → { ok, files:[{name,size}] }  (관리자·데스크만)
 // 영상 경로 규칙: {학년코드}{레벨}/w{주차2자리}/{요일idx}_{번호2자리}.mp4   예) e5A/w05/1_01.mp4 (초5A 5주차 월요일 1번)
 //   학년코드 초5=e5 초6=e6 중1=m1 중2=m2 중3=m3 · 요일 0=일 1=월 2=화 3=수 4=목
-// 환경변수 SUPABASE_SERVICE_KEY (Vercel 프로젝트 설정) — 없으면 503
+// 환경변수 SUPABASE_SERVICE_KEY (Vercel 프로젝트 설정, 대시보드 API Keys 의 Secret key sb_secret_… 또는 옛 service_role) — 없으면 503
 export const config = { maxDuration: 15 };
 
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
@@ -18,8 +18,10 @@ export function videoPath(grade, level, week, dayIdx, dayNo){
 
 async function sb(key, path, opt){
   opt = opt || {};
+  /* 새 형식 키(sb_secret_…)는 apikey 헤더만, 옛 service_role JWT 는 Bearer 도 함께 */
+  const auth = key.startsWith('sb_') ? { apikey: key } : { apikey: key, Authorization: 'Bearer ' + key };
   const r = await fetch(SUPABASE_URL + path, { method: opt.method || 'GET', body: opt.body ? JSON.stringify(opt.body) : undefined,
-    headers: Object.assign({ apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, opt.headers || {}) });
+    headers: Object.assign(auth, { 'Content-Type': 'application/json' }, opt.headers || {}) });
   const text = await r.text(); let data = null; try { data = text ? JSON.parse(text) : null; } catch(e){ data = text; }
   if(!r.ok) throw new Error((data && (data.message || data.error)) || ('HTTP ' + r.status));
   return data;

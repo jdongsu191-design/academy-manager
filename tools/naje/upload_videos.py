@@ -37,7 +37,7 @@ def scan(root):
 def upload(path, key):
     data = open(path, 'rb').read()
     req = request.Request(f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{key}", data=data, method='POST',
-        headers={'apikey': ANON_KEY, 'Authorization': 'Bearer ' + ANON_KEY, 'Content-Type': 'video/mp4', 'x-upsert': 'true', 'Cache-Control': 'max-age=3600'})
+        headers={'apikey': ANON_KEY, 'Content-Type': 'video/mp4', 'x-upsert': 'true', 'Cache-Control': 'max-age=3600'})
     for attempt in range(3):
         try:
             with request.urlopen(req, timeout=120) as r: return r.status, len(data)
