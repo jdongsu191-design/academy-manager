@@ -4,6 +4,7 @@ import re
 DAYS = '일월화수목'
 
 def clean(text):
+    text = re.sub(r'[\ue000-\uf8ff]', '', text)
     return re.sub(r'\s+', ' ', re.sub(r'[\x00-\x1f]', ' ', text)).strip()
 
 def spans(page):
