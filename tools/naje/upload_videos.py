@@ -6,7 +6,8 @@
   python tools/naje/upload_videos.py --root "N:/.../2027년 일일N제(중등)" --dry-run        # 파일 수·경로만 확인
   python tools/naje/upload_videos.py --root "N:/.../초5 완료/5주차/해설영상"                 # 실제 업로드
   python tools/naje/upload_videos.py --root ... --threads 6 --manifest uploaded.json      # 재개 가능(올린 키는 건너뜀)
-anon 키 + storage 정책(insert/update)으로 올리며 x-upsert 로 덮어쓴다. 읽기 권한은 없으므로 존재 확인은 매니페스트로 한다.
+anon 키 + storage insert 정책으로 올린다. 덮어쓰기(x-upsert)는 읽기 권한이 필요해 비공개 버킷에서 거부되므로 쓰지 않는다 →
+이미 있는 경로(409)는 건너뛰고 매니페스트에 적는다. 후수정 영상 교체는 서비스 롤로 도는 관리자 업로드(api/naje-video.js)로 한다.
 """
 import argparse, json, os, re, sys, time, threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -37,12 +38,13 @@ def scan(root):
 def upload(path, key):
     data = open(path, 'rb').read()
     req = request.Request(f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{key}", data=data, method='POST',
-        headers={'apikey': ANON_KEY, 'Content-Type': 'video/mp4', 'x-upsert': 'true', 'Cache-Control': 'max-age=3600'})
+        headers={'apikey': ANON_KEY, 'Content-Type': 'video/mp4', 'Cache-Control': 'max-age=3600'})
     for attempt in range(3):
         try:
             with request.urlopen(req, timeout=120) as r: return r.status, len(data)
         except error.HTTPError as e:
             body = e.read().decode('utf-8', 'replace')[:200]
+            if e.code == 409 or 'already exists' in body or 'Duplicate' in body: return 'exists', len(data)
             if e.code in (400, 403): raise RuntimeError(f"{e.code} {body}")
             last = f"{e.code} {body}"
         except Exception as e: last = str(e)
@@ -67,7 +69,7 @@ def main():
     done = set(json.load(open(a.manifest, encoding='utf-8'))) if os.path.exists(a.manifest) else set()
     todo = [(p, k) for p, k in items if k not in done]
     print(f"올릴 파일 {len(todo)}개 (매니페스트에 이미 {len(done)}개)")
-    lock = threading.Lock(); ok = fail = 0; t0 = time.time()
+    lock = threading.Lock(); ok = fail = skipped = 0; t0 = time.time()
     def save():
         json.dump(sorted(done), open(a.manifest, 'w', encoding='utf-8'), ensure_ascii=False, indent=0)
     with ThreadPoolExecutor(max_workers=a.threads) as ex:
@@ -75,14 +77,17 @@ def main():
         for i, f in enumerate(as_completed(futs), 1):
             p, k = futs[f]
             try:
-                f.result()
-                with lock: done.add(k); ok += 1
+                st, _ = f.result()
+                with lock:
+                    done.add(k)
+                    if st == 'exists': skipped += 1
+                    else: ok += 1
                 if i % 20 == 0:
                     with lock: save()
                     print(f"  {i}/{len(todo)} · {time.time()-t0:.0f}초")
             except Exception as e:
                 fail += 1; print('  ✘', os.path.basename(p), e)
     save()
-    print(f"완료 {ok}개 · 실패 {fail}개 · {time.time()-t0:.0f}초 · 매니페스트 {a.manifest}")
+    print(f"완료 {ok}개 · 이미 있어 건너뜀 {skipped}개 · 실패 {fail}개 · {time.time()-t0:.0f}초 · 매니페스트 {a.manifest}")
 
 if __name__ == '__main__': main()
