@@ -1,5 +1,5 @@
 // 초중등 N제 해설영상(비공개 버킷 naje-videos) — 서명 URL 발급·목록
-// POST /api/naje-video  { action:'sign', uid, problemId }   → { ok, url, expiresIn, path }
+// POST /api/naje-video  { action:'sign', uid, problemId }   → { ok, url, expiresIn, path }   (problemId 대신 setId + no 도 됨)
 // POST /api/naje-video  { action:'list', uid, prefix }      → { ok, files:[{name,size}] }  (관리자·데스크만)
 // 영상 경로 규칙: {학년코드}{레벨}/w{주차2자리}/{요일idx}_{번호2자리}.mp4   예) e5A/w05/1_01.mp4 (초5A 5주차 월요일 1번)
 //   학년코드 초5=e5 초6=e6 중1=m1 중2=m2 중3=m3 · 요일 0=일 1=월 2=화 3=수 4=목
@@ -52,10 +52,17 @@ export default async function handler(req, res){
       return;
     }
 
-    /* sign: 문항 → 세트(학년·레벨·주차) → 경로 → 서명 */
+    /* sign: 문항 → 세트(학년·레벨·주차) → 경로 → 서명. 문항은 problemId 또는 (setId + no: 문항 번호) 로 고른다 */
     const pid = String(body.problemId || '');
-    if(!/^[0-9a-f-]{36}$/.test(pid)){ res.status(400).json({ ok:false, error:'problemId' }); return; }
-    const probs = await sb(key, '/rest/v1/naje_problems?id=eq.' + pid + '&select=id,set_id,day_idx,day_number');
+    const sid = String(body.setId || ''), no = parseInt(body.no, 10);
+    let probs;
+    if(pid){
+      if(!/^[0-9a-f-]{36}$/.test(pid)){ res.status(400).json({ ok:false, error:'problemId' }); return; }
+      probs = await sb(key, '/rest/v1/naje_problems?id=eq.' + pid + '&select=id,set_id,day_idx,day_number');
+    } else {
+      if(!/^[0-9a-f-]{36}$/.test(sid) || !(no >= 1 && no <= 999)){ res.status(400).json({ ok:false, error:'problemId 또는 setId+no' }); return; }
+      probs = await sb(key, '/rest/v1/naje_problems?set_id=eq.' + sid + '&problem_number=eq.' + no + '&select=id,set_id,day_idx,day_number');
+    }
     const p = probs && probs[0];
     if(!p || p.day_idx == null){ res.status(404).json({ ok:false, error:'초중등 문항이 아닙니다' }); return; }
     const sets = await sb(key, '/rest/v1/naje_sets?id=eq.' + p.set_id + '&select=id,course,target_grade,level,week_number');
