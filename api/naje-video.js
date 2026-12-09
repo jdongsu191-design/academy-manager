@@ -1,6 +1,7 @@
 // 초중등 N제 해설영상(비공개 버킷 naje-videos) — 서명 URL 발급·목록
 // POST /api/naje-video  { action:'sign', uid, problemId }   → { ok, url, expiresIn, path }   (problemId 대신 setId + no 도 됨)
 // POST /api/naje-video  { action:'list', uid, prefix }      → { ok, files:[{name,size}] }  (관리자·데스크만)
+// POST /api/naje-video  { action:'delete', uid, path }      → { ok, path, existed }       (관리자만 · 교체용: 지운 뒤 브라우저가 anon 으로 다시 올린다 · 2026-12-09)
 // 영상 경로 규칙: {학년코드}{레벨}/w{주차2자리}/{요일idx}_{번호2자리}.mp4   예) e5A/w05/1_01.mp4 (초5A 5주차 월요일 1번)
 //   학년코드 초5=e5 초6=e6 중1=m1 중2=m2 중3=m3 · 요일 0=일 1=월 2=화 3=수 4=목
 // 환경변수 SUPABASE_SERVICE_KEY (Vercel 프로젝트 설정, 대시보드 API Keys 의 Secret key sb_secret_… 또는 옛 service_role) — 없으면 503
@@ -10,6 +11,7 @@ const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const BUCKET = 'naje-videos';
 const SIGN_SECONDS = 3600;
 const GRADE_CODE = { '초5':'e5', '초6':'e6', '중1':'m1', '중2':'m2', '중3':'m3' };
+const PATH_RE = /^[em][1-6][ABC]?[12]?\/w\d{2}\/[0-4]_\d{2}\.mp4$/;   // 영상 경로 형식 (삭제 허용 범위)
 
 export function videoPath(grade, level, week, dayIdx, dayNo){
   const g = GRADE_CODE[grade]; if(!g || week == null || dayIdx == null || dayNo == null) return null;
@@ -43,6 +45,19 @@ export default async function handler(req, res){
     const user = users && users[0];
     if(!user || user.deleted_at || (user.status && !['active', 'approved'].includes(user.status))){ res.status(403).json({ ok:false, error:'계정 없음' }); return; }
     const staff = ['admin', 'desk', 'teacher', 'master'].includes(user.role);
+
+    /* delete: 해설영상 교체의 앞단. 관리자 화면(index.html admNv*)이 [교체] 를 켠 파일만 보낸다.
+       비공개 버킷은 anon 이 덮어쓰기(x-upsert)를 못 하므로 서비스 롤로 지우고, 브라우저가 insert 정책으로 새 파일을 올린다 */
+    if(body.action === 'delete'){
+      if(user.role !== 'admin'){ res.status(403).json({ ok:false, error:'관리자만 가능합니다' }); return; }
+      const path = String(body.path || '');
+      if(!PATH_RE.test(path)){ res.status(400).json({ ok:false, error:'경로 형식이 아닙니다', path }); return; }
+      let existed = true;
+      try { await sb(key, '/storage/v1/object/' + BUCKET + '/' + path, { method:'DELETE' }); }
+      catch(e){ if(/not found|404/i.test(e.message)) existed = false; else throw e; }
+      res.status(200).json({ ok:true, path, existed });
+      return;
+    }
 
     if(body.action === 'list'){
       if(!staff){ res.status(403).json({ ok:false, error:'권한 없음' }); return; }
