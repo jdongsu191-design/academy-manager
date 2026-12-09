@@ -91,7 +91,9 @@ open('/tmp/_chk.js','w',encoding='utf-8').write(sc[0])
 
 - `git push --force`, `--force-with-lease` — **예외 없이 금지**
 - `git reset --hard` 후 push — **금지**
-- Supabase **DDL(테이블/컬럼 변경)은 사용자가 직접 실행**한다. Claude는 SQL만 제안
+- Supabase SQL 변경(DDL·데이터 정정)은 **SQL 제안 → 사용자 승인 → Claude가 MCP `apply_migration`으로 실행 → `execute_sql`로 검증 보고** 순서를 지킨다. 승인 없이 실행 금지
+  - `execute_sql`은 읽기 전용(SELECT만). 쓰기는 전부 `apply_migration`을 거치며 마이그레이션 이력에 남으니 이름에 기능명을 붙인다(예: `bety_sessions_add_grade`)
+  - 데이터 정정은 실행 전 영향 행을 SELECT로 확인하고, 되돌리는 SQL을 함께 준비한다
 
 ## 실측 검증 (Chrome MCP 사용 시)
 
