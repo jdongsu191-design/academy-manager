@@ -22,8 +22,9 @@ async function sb(key, path, opt){
   opt = opt || {};
   /* 새 형식 키(sb_secret_…)는 apikey 헤더만, 옛 service_role JWT 는 Bearer 도 함께 */
   const auth = key.startsWith('sb_') ? { apikey: key } : { apikey: key, Authorization: 'Bearer ' + key };
+  /* Content-Type 은 본문이 있을 때만 — Storage 는 본문 없는 DELETE 에 JSON 헤더가 붙으면 'Body cannot be empty' 로 거부한다 (2026-12-09) */
   const r = await fetch(SUPABASE_URL + path, { method: opt.method || 'GET', body: opt.body ? JSON.stringify(opt.body) : undefined,
-    headers: Object.assign(auth, { 'Content-Type': 'application/json' }, opt.headers || {}) });
+    headers: Object.assign(auth, opt.body ? { 'Content-Type': 'application/json' } : {}, opt.headers || {}) });
   const text = await r.text(); let data = null; try { data = text ? JSON.parse(text) : null; } catch(e){ data = text; }
   if(!r.ok) throw new Error((data && (data.message || data.error)) || ('HTTP ' + r.status));
   return data;
