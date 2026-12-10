@@ -155,7 +155,7 @@ def run_server(origin, root, codex, port=8765):
                 self.send_header('Content-Length',str(len(blob)));self.end_headers();self.wfile.write(blob);return
             if not self.trusted():return
             if self.path=='/health':
-                self.send(200,{'ok':True,'version':7,'capabilities':capabilities});return
+                self.send(200,{'ok':True,'version':8,'capabilities':capabilities});return
             jobid=self.path.removeprefix('/jobs/')
             with lock:
                 state=dict(jobs.get(jobid,{}))
