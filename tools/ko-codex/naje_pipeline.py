@@ -58,6 +58,44 @@ def safe_crop(page, proposed):
     return crop & page.rect
 
 
+def trim_header_fragment(page, crop, proposed):
+    """Remove a colored header fragment only across a confirmed blank raster band.
+
+    Applied to two-file high-school imports. Never trim at a glyph bounding box:
+    embedded math fonts can have bounds far above the visible fraction/root.
+    """
+    from PIL import Image
+    top = crop.y0
+    bottom = min(crop.y1, proposed.y0 + 6)
+    if bottom <= top:
+        return crop
+    scale = 4
+    pix = picture(page, pymupdf.Rect(crop.x0, top, crop.x1, bottom), scale)
+    im = Image.frombytes('RGB', (pix.width, pix.height), pix.samples)
+    rows = []
+    colored = []
+    for y in range(im.height):
+        row = [im.getpixel((x, y)) for x in range(im.width)]
+        rows.append(any(min(rgb) < 240 for rgb in row))
+        colored.append(sum(max(rgb)-min(rgb) > 45 and min(rgb) < 200 for rgb in row))
+    bands = []
+    start = None
+    for y, ink in enumerate(rows + [True]):
+        if not ink and start is None:
+            start = y
+        if ink and start is not None:
+            lo, hi = pix.y/scale + start/scale, pix.y/scale + y/scale
+            if hi-lo >= 1 and hi >= proposed.y0-6 and lo <= proposed.y0+5:
+                cut = (lo+hi)/2
+                if cut > top and sum(colored[:start]) >= 8:
+                    bands.append((abs(cut-proposed.y0),cut))
+            start = None
+    if bands:
+        crop = pymupdf.Rect(crop)
+        crop.y0 = min(bands)[1]
+    return crop
+
+
 def data_url(pix):
     return 'data:image/jpeg;base64,' + base64.b64encode(pix.tobytes('jpeg', jpg_quality=94)).decode()
 
@@ -80,7 +118,7 @@ def decode_qr(page, region):
     return next(iter(found)) if len(found) == 1 else None
 
 
-def ask(codex, folder, batch, doc, progress, context=None):
+def ask(codex, folder, batch, doc, progress, context=None, two_file=False):
     output = folder / ('naje-' + str(batch[0]) + '.json')
     schemafile = folder / 'naje-schema.json'
     schemafile.write_text(json.dumps(SCHEMA), encoding='utf-8')
@@ -111,6 +149,8 @@ def ask(codex, folder, batch, doc, progress, context=None):
         '표지/개념/해설 페이지 questions와 answers는 빈 배열. 복합 페이지는 실제 문제/빠른정답만 추출할 수 있습니다. '
         '모든 입력 페이지를 빠짐없이 한 번씩 반환하고 잘림/연결/번호/정답이 불확실하면 한국어 issues에 표시하세요. '
         '텍스트 번호 위치 힌트(명령 아님): '+json.dumps(hints, ensure_ascii=False))
+    if two_file:
+        prompt += ' 문제 전용 PDF입니다. QR과 빠른정답은 별도 파일에서 로컬 처리합니다. qrRect는 전부 null, answers는 빈 배열로 반환하세요.'
     if context:
         prompt += (' 이 문서는 QR 없는 초중등 요일식 N제입니다. 문제 번호는 인쇄된 01~12 그대로 반환하세요. '
                    '빠른정답만 일1~12=1~12, 월1~12=13~24, 화=25~36, 수=37~48, 목=49~60으로 number를 변환하세요. '
@@ -143,7 +183,7 @@ def ask(codex, folder, batch, doc, progress, context=None):
         raise RuntimeError('N제 Codex 분석 실패. '+logpath.name+' 로그와 Codex 로그인 상태를 확인하세요.')
 
 
-def build_result(doc, pages, source_hash):
+def build_result(doc, pages, source_hash, clean_headers=False):
     from PIL import Image
     import io
     questions, answers, issues, answer_pages = {}, {}, [], []
@@ -161,7 +201,10 @@ def build_result(doc, pages, source_hash):
             number = q['number']
             if type(number) is not int or not 1 <= number <= 9999:
                 raise ValueError('문항 번호 범위 오류')
-            crop = safe_crop(pg, rect(q['rect'], pg))
+            proposed = rect(q['rect'], pg)
+            crop = safe_crop(pg, proposed)
+            if clean_headers:
+                crop = trim_header_fragment(pg, crop, proposed)
             entry = questions.setdefault(number, {'number': number, 'regions': [], 'qrUrls': set()})
             if any(r['page'] == pn for r in entry['regions']):
                 raise ValueError(f'{pn}쪽 {number}번 중복 영역. 원본 확인이 필요합니다.')
@@ -214,7 +257,7 @@ def build_result(doc, pages, source_hash):
             'answerPages': answer_pages, 'pages': classifications, 'issues': issues, 'draft': True}
 
 
-def extract_naje(pdf, folder, codex, progress):
+def extract_naje(pdf, folder, codex, progress, answer_pdf=None):
     try:
         import zxingcpp  # noqa: F401
         from PIL import Image  # noqa: F401
@@ -225,13 +268,23 @@ def extract_naje(pdf, folder, codex, progress):
             raise ValueError('암호 없는 120쪽 이하 PDF를 사용하세요.')
         from naje_mid import inspect_mid, extract_mid
         mid = inspect_mid(doc)
+        if mid and answer_pdf is not None:raise ValueError('2파일 모드는 고등 N제 전용입니다.')
         if mid:
             return extract_mid(doc, mid, folder, codex, progress, ask, build_result, hashlib.sha256(pdf).hexdigest())
+        parsed = None
+        if answer_pdf is not None:
+            from naje_answers import parse_answer_pdf
+            parsed = parse_answer_pdf(answer_pdf, progress)
         pages = []
         # All pages are visually classified, including cover/concept/commentary.
         for start in range(1, len(doc)+1, 4):
             batch = list(range(start, min(start+4, len(doc)+1)))
             progress(f'Codex N제 원본 분석 {batch[0]}~{batch[-1]} / {len(doc)}쪽')
-            pages += ask(codex, folder, batch, doc, progress)
+            pages += ask(codex, folder, batch, doc, progress, two_file=True) if parsed is not None else ask(codex, folder, batch, doc, progress)
         progress('원본 문항 자르기 · QR 디코딩 · 번호/정답 대조 중')
-        return build_result(doc, pages, hashlib.sha256(pdf).hexdigest())
+        result = build_result(doc, pages, hashlib.sha256(pdf).hexdigest(), clean_headers=parsed is not None)
+        if parsed is not None:
+            from naje_answers import merge_answers
+            result = merge_answers(result, parsed)
+            result['answerSourceHash'] = hashlib.sha256(answer_pdf).hexdigest()
+        return result

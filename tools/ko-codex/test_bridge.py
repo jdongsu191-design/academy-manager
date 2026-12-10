@@ -55,6 +55,28 @@ class PairingTests(unittest.TestCase):
                 self.assertEqual(invalid.exception.code,400)
                 self.assertIn('PDF',json.load(invalid.exception)['error'])
                 invalid.exception.close()
+                # Two-file upload reserves the worker but does not execute Codex until answers arrive.
+                def pdf_call(path, body, mime='application/pdf', caller=approved, key=session):
+                    req=urllib.request.Request(local+path,data=body,headers={'Origin':caller,'Authorization':'Bearer '+key,'Content-Type':mime})
+                    with urllib.request.urlopen(req,timeout=5) as response:return json.load(response)
+                job=pdf_call('/jobs?kind=naje&answers=1',b'%PDF-test')['id']
+                def get_job():
+                    req=urllib.request.Request(local+'/jobs/'+job,headers={'Origin':approved,'Authorization':'Bearer '+session})
+                    with urllib.request.urlopen(req,timeout=5) as response:return json.load(response)
+                self.assertEqual(get_job()['status'],'waiting-answers')
+                with self.assertRaises(urllib.error.HTTPError) as invalid:
+                    pdf_call('/jobs/'+job+'/answers',b'bad')
+                self.assertEqual(invalid.exception.code,400);invalid.exception.close()
+                self.assertEqual(get_job()['status'],'waiting-answers')
+                with self.assertRaises(urllib.error.HTTPError) as invalid:
+                    pdf_call('/jobs?kind=naje',b'%PDF-test')
+                self.assertEqual(invalid.exception.code,409);invalid.exception.close()
+                pdf_call('/jobs/'+job+'/answers',b'%PDF-invalid')
+                import time
+                for _ in range(100):
+                    if get_job()['status']=='failed':break
+                    time.sleep(.05)
+                self.assertEqual(get_job()['status'],'failed','invalid PDF fails locally, never invokes Codex')
                 grant_call('/sessions/revoke',{'token':session})
                 self.assertEqual(request(origin=approved,auth=session)[0],403)
             finally:

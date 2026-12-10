@@ -12,7 +12,7 @@ w.eval(inline);w._nj.set={id:'set1',title:'test'};
 const popup={closed:false,focus(){},postMessage(m){this.last=m;}};w.open=()=>popup;
 const requests=[];
 const result={kind:'naje',problems:[{number:3,pageNum:5,side:'codex',dataUrl:'data:image/jpeg;base64,YQ==',qrUrl:'https://youtu.be/example'}],answers:{3:'②'},answerPages:[],issues:['원본 확인 필요']};
-w.fetch=async(url,opts)=>{requests.push(url);return {ok:true,json:async()=>url.endsWith('/health')?{capabilities:['naje','naje-mid']}:url.includes('?kind=naje')?{id:'a'.repeat(32)}:{status:'complete',result}};};
+w.fetch=async(url,opts)=>{requests.push(url);return {ok:true,json:async()=>url.endsWith('/health')?{capabilities:['naje','naje-mid','naje-two-file']}:url.includes('?kind=naje')?{id:'a'.repeat(32)}:{status:'complete',result}};};
 w.eval(fs.readFileSync(path.join(root,'assets/naje-codex.js'),'utf8'));
 const tick=()=>new Promise(r=>setTimeout(r,10));
 (async()=>{
@@ -43,6 +43,25 @@ const tick=()=>new Promise(r=>setTimeout(r,10));
  assert.equal(w.eval('najeExtractedProblems.length'),0);
  assert.match(w.document.getElementById('njc-message').textContent,/오류/);
  assert.equal(w._nj.busy,false);
+ // Optional two-file mode waits for both inputs and uploads them in order.
+ result.problems=[result.problems[0]];result.answers={3:'②'};
+ w.document.getElementById('njc-two-file').checked=true;
+ const before=requests.length;
+ await w.startNajePdfLoad(new w.File(['pdf'],'questions.pdf',{type:'application/pdf'}),'admin');
+ assert.equal(requests.length,before,'no upload until answer PDF selected');
+ assert.match(w.document.getElementById('njc-message').textContent,/정답/);
+ const answerInput=w.document.getElementById('njc-answer-file');
+ Object.defineProperty(answerInput,'files',{value:[new w.File(['pdf'],'answers.pdf',{type:'application/pdf'})]});
+ answerInput.dispatchEvent(new w.Event('change'));
+ w.document.getElementById('njc-retry').click();await tick();await tick();
+ assert.deepEqual(requests.slice(before),[
+ 'http://127.0.0.1:8765/health',
+ 'http://127.0.0.1:8765/jobs?kind=naje&answers=1',
+ 'http://127.0.0.1:8765/jobs/'+ 'a'.repeat(32) +'/answers',
+ 'http://127.0.0.1:8765/jobs/'+ 'a'.repeat(32)]);
+ assert.equal(w.eval('najeAnswerMap[3]'),'②');assert.equal(mutations,0);
+ w.document.getElementById('njc-two-file').checked=false;
+ w.document.getElementById('njc-two-file').dispatchEvent(new w.Event('change'));
  // Elementary uses Codex, preserves repeated weekday numbers and multiple answers.
  w._nj.course='mid';
  result.course='mid';result.midMeta={grade:'초5',level:'A',week:1};result.issues=[];

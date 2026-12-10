@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 import pymupdf
-from naje_pipeline import rect, build_result, safe_crop
+from naje_pipeline import rect, build_result, safe_crop, trim_header_fragment
 
 
 class NajeTests(unittest.TestCase):
@@ -49,6 +49,25 @@ class NajeTests(unittest.TestCase):
         word = pymupdf.Rect(page.get_text('words')[0][:4])
         proposed = pymupdf.Rect(word.x0, word.y0+3, word.x1-3, word.y1-3)
         self.assertTrue(safe_crop(page, proposed).contains(word))
+
+    def test_colored_header_removed_only_at_blank_band(self):
+        page=self.doc[0]
+        page.draw_rect(pymupdf.Rect(50,50,220,60),color=(0,.5,.8),fill=(0,.5,.8))
+        page.insert_text((55,90),'39 | (2+1)/(4+1)')
+        crop=pymupdf.Rect(45,55,250,120);proposed=pymupdf.Rect(45,70,250,120)
+        cleaned=trim_header_fragment(page,crop,proposed)
+        self.assertGreater(cleaned.y0,60)
+        for word in page.get_text('words'):
+            self.assertTrue(cleaned.contains(pymupdf.Rect(word[:4])))
+        self.assertEqual(cleaned.x0,crop.x0);self.assertEqual(cleaned.y1,crop.y1)
+
+    def test_black_question_and_continuous_color_are_not_trimmed(self):
+        page=self.doc[0]
+        page.insert_text((55,60),'1 | question')
+        crop=pymupdf.Rect(45,45,250,120);proposed=pymupdf.Rect(45,65,250,120)
+        self.assertEqual(trim_header_fragment(page,crop,proposed),crop)
+        page.draw_rect(pymupdf.Rect(50,45,220,110),color=(0,.5,.8),fill=(0,.5,.8))
+        self.assertEqual(trim_header_fragment(page,crop,proposed),crop)
 
 
 if __name__ == '__main__':
