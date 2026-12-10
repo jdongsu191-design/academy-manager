@@ -30,6 +30,7 @@ def run_server(origin, root, codex, port=8765):
     kinds = [name for name, module in [('korean','pipeline.py'), ('naje','naje_pipeline.py'), ('exam','exam_pipeline.py')]
              if (here/module).exists()]
     capabilities = kinds + (['exam-hwp'] if 'exam' in kinds and (here/'hwp_convert.py').exists() else [])
+    if 'naje' in kinds and (here/'naje_answers.py').exists(): capabilities.append('naje-two-file')
     parts = urlsplit(origin)
     if parts.scheme != 'https' or not parts.hostname or origin != f'https://{parts.netloc}':
         raise ValueError('정확한 HTTPS BMAPS origin을 지정하세요 (경로/끝 슬래시 제외).')
@@ -41,10 +42,11 @@ def run_server(origin, root, codex, port=8765):
         jobid=resultfile.parent.name
         if len(jobid)==32 and all(c in '0123456789abcdef' for c in jobid):
             jobs[jobid]={'status':'complete','message':'저장된 분석 결과를 불러왔습니다.','created':resultfile.stat().st_mtime}
+    waiting = {}
     sessions = {}  # In-memory, origin-bound approvals; lost when the worker stops.
     lock = threading.RLock()
 
-    def work(jobid, pdf, lo, hi, kind="korean"):
+    def work(jobid, pdf, lo, hi, kind="korean", answer_pdf=None):
         folder = root/jobid
         folder.mkdir()
         def progress(message):
@@ -57,7 +59,7 @@ def run_server(origin, root, codex, port=8765):
                 result = extract_exam(pdf,folder,codex,progress)
             elif kind == 'naje':
                 from naje_pipeline import extract_naje
-                result = extract_naje(pdf,folder,codex,progress)
+                result = extract_naje(pdf,folder,codex,progress,answer_pdf=answer_pdf)
             else:
                 from pipeline import extract, review
                 result = extract(pdf,lo,hi)
@@ -71,6 +73,12 @@ def run_server(origin, root, codex, port=8765):
         except Exception as e:
             with lock:
                 jobs[jobid].update(status='failed',message=str(e)[:400])
+
+    def expire_waiting(jobid):
+        with lock:
+            if jobid in waiting:
+                waiting.pop(jobid, None)
+                jobs[jobid].update(status='failed', message='정답 PDF 업로드 대기 5분이 지났습니다. 두 파일을 다시 올리세요.')
 
     class Handler(BaseHTTPRequestHandler):
         def approved_origin(self, value):
@@ -129,13 +137,13 @@ def run_server(origin, root, codex, port=8765):
                 self.send_response(200)
                 self.send_header('Content-Type','text/html; charset=utf-8')
                 self.send_header('Cache-Control','no-store')
-                self.send_header('X-BMAPS-Bridge-Version','6')
+                self.send_header('X-BMAPS-Bridge-Version','8')
                 self.send_header('X-Frame-Options','DENY')
                 self.send_header('Content-Security-Policy',f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
                 self.send_header('Content-Length',str(len(blob)));self.end_headers();self.wfile.write(blob);return
             if not self.trusted():return
             if self.path=='/health':
-                self.send(200,{'ok':True,'version':6,'capabilities':capabilities});return
+                self.send(200,{'ok':True,'version':8,'capabilities':capabilities});return
             jobid=self.path.removeprefix('/jobs/')
             with lock:
                 state=dict(jobs.get(jobid,{}))
@@ -184,6 +192,30 @@ def run_server(origin, root, codex, port=8765):
                 self.send(200,{'ok':True})
                 threading.Thread(target=self.server.shutdown,daemon=True).start();return
             parsed=urlsplit(self.path)
+            import re
+            answer_match = re.fullmatch(r'/jobs/([a-f0-9]{32})/answers', parsed.path)
+            if answer_match:
+                jobid=answer_match[1]
+                try:
+                    with lock:
+                        data=waiting.get(jobid)
+                        if not data or data['origin']!=self.headers.get('Origin') or jobs[jobid]['status']!='waiting-answers':
+                            self.send(409,{'error':'정답을 기다리는 본인 작업이 없습니다. 두 파일을 다시 올리세요.'});return
+                        jobs[jobid]['status']='uploading-answers'
+                    n=int(self.headers.get('Content-Length','0'))
+                    if not 1<=n<=LIMIT or self.headers.get('Content-Type')!='application/pdf':raise ValueError('정답은 30MB 이하 PDF여야 합니다.')
+                    self.connection.settimeout(30);answer_pdf=self.rfile.read(n)
+                    if len(answer_pdf)!=n or not answer_pdf.startswith(b'%PDF-'):raise ValueError('유효한 정답 PDF가 아닙니다.')
+                    with lock:
+                        data=waiting.pop(jobid,None)
+                        if data is None:raise ValueError('정답 업로드 대기 시간이 만료됐습니다.')
+                        jobs[jobid].update(status='running',message='두 PDF 분석 준비 중')
+                    threading.Thread(target=work,args=(jobid,data['pdf'],1,99,'naje',answer_pdf),daemon=True).start()
+                    self.send(202,{'id':jobid});return
+                except Exception as e:
+                    with lock:
+                        if jobid in waiting:jobs[jobid]['status']='waiting-answers'
+                    self.send(400,{'error':str(e)[:300]});return
             if parsed.path!='/jobs':self.send(404,{'error':'Not found'});return
             from urllib.parse import parse_qs
             try:
@@ -198,7 +230,7 @@ def run_server(origin, root, codex, port=8765):
                 expected_type = 'application/json' if kind == 'exam' else 'application/pdf'
                 if self.headers.get('Content-Type')!=expected_type:raise ValueError('분석 입력 형식 오류')
                 with lock:
-                    if any(j['status']=='running' for j in jobs.values()):
+                    if any(j['status'] in ('running','waiting-answers','uploading-answers') for j in jobs.values()):
                         self.send(409,{'error':'이미 처리 중인 작업이 있습니다.'});return
                     # Bound in-memory history; files remain locally until operator removes them.
                     if len(jobs)>=20:
@@ -214,7 +246,14 @@ def run_server(origin, root, codex, port=8765):
                     from exam_pipeline import validate_request
                     pdf = json.loads(pdf)
                     validate_request(pdf)
-                threading.Thread(target=work,args=(jobid,pdf,lo,hi,kind),daemon=True).start()
+                if params.get('answers')==['1']:
+                    if kind!='naje' or 'naje-two-file' not in capabilities:raise ValueError('고등 N제 2파일 처리를 지원하지 않습니다.')
+                    with lock:
+                        waiting[jobid]={'pdf':pdf,'origin':self.headers.get('Origin')}
+                        jobs[jobid].update(status='waiting-answers',message='정답 PDF 업로드 대기 중')
+                    timer=threading.Timer(300,expire_waiting,args=(jobid,));timer.daemon=True;timer.start()
+                else:
+                    threading.Thread(target=work,args=(jobid,pdf,lo,hi,kind),daemon=True).start()
                 self.send(202,{'id':jobid})
             except Exception as e:
                 if 'jobid' in locals():
