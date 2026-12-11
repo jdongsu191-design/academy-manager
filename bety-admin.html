@@ -3691,7 +3691,7 @@ async function scRecognize(){
      칸 좌표는 assets/omr-forms.json 의 code(8자리 × ⓪~⑨ 중심 mm). 글자는 캔버스로 그려 PNG 로 얹는다(한글 글꼴 파일 불필요).
    - pdf-lib 는 처음 [PDF 만들기] 때만 CDN 에서 받는다. DB 는 조회만.
    ══════════════════════════════════════════════════════════════════════════ */
-var _op = { branch:'', teachers:[], students:[], rows:[], forms:null, tpl:{}, inited:false, running:false };
+var _op = { branch:'', teachers:[], students:[], rows:[], forms:null, tpl:{}, inited:false, running:false, ov:{} };   /* ov: 학생별 수기 레벨·양식 { id:{level,form} } — 이 화면에서만, DB 에 쓰지 않는다 */
 var OP_LV_ORDER = ['실전모고','준킬러','80분'];
 /* 양식별 글자 칸(mm) — 인쇄 원판에서 실측한 표 선 위치 */
 var OP_TEXT_BOX = {
@@ -3821,9 +3821,10 @@ function opRender(){
     if(coF.length && !coF.some(function(c){ return opCourseHit(s, c); })) return false;
     if(scF.length && scF.indexOf(String(s.school || '').trim()) === -1) return false;
     if(grF.length && grF.indexOf(opGradeKey(s.grade)) === -1) return false;
-    if(lvF.length && lvF.indexOf(s.level || '') === -1) return false;
+    var o = _op.ov[s.id] || {}, lvNow = o.level !== undefined ? o.level : s.level;
+    if(lvF.length && lvF.indexOf(lvNow || '') === -1) return false;
     return true;
-  }).map(function(s){ return Object.assign({}, s, { form: opFormOf(s), on: keep[s.id] !== undefined ? keep[s.id] : !!s.student_code }); });
+  }).map(function(s){ var o = _op.ov[s.id] || {}; var lv = o.level !== undefined ? o.level : s.level; var row = Object.assign({}, s, { level: lv, baseLevel: s.level, edited: !!(o.level !== undefined || o.form) }); row.form = o.form || opFormOf(row); row.on = keep[s.id] !== undefined ? keep[s.id] : !!s.student_code; return row; });
   var t = document.getElementById('op-tbl');
   if(!_op.rows.length){ t.innerHTML = ''; document.getElementById('op-info').textContent = _op.students.length ? '필터 조건에 맞는 학생이 없습니다 (명단 ' + _op.students.length + '명)' : '베티 참여 학생이 없습니다'; document.getElementById('op-make').disabled = true; return; }
   var noCode = _op.rows.filter(function(r){ return !r.student_code; }).length;
@@ -3831,16 +3832,28 @@ function opRender(){
   document.getElementById('op-info').innerHTML = '명단 ' + _op.students.length + '명 중 <b>' + _op.rows.length + '명</b> 표시 · '
     + Object.keys(cnt).map(function(k){ return OP_FORM_LABEL[k] + ' ' + cnt[k]; }).join(' · ')
     + (noCode ? ' · <span style="color:#b91c1c;font-weight:700">코드 미발급 ' + noCode + '명(제외)</span>' : '');
-  t.innerHTML = '<thead><tr><th><input type="checkbox" id="op-all" ' + (_op.rows.every(function(r){ return r.on || !r.student_code; }) ? 'checked' : '') + ' onchange="opAllToggle(this)"></th><th>이름</th><th>학교 학년</th><th>담당</th><th>레벨</th><th>양식</th><th>코드번호</th></tr></thead><tbody>'
+  var nEdit = _op.rows.filter(function(r){ return r.edited; }).length;
+  t.innerHTML = '<thead><tr><th><input type="checkbox" id="op-all" ' + (_op.rows.every(function(r){ return r.on || !r.student_code; }) ? 'checked' : '') + ' onchange="opAllToggle(this)"></th><th>이름</th><th>학교 학년</th><th>담당</th><th>레벨 <span class="hint" style="font-weight:400">(이 화면에서만 바꿈)</span></th><th>양식</th><th>코드번호</th>'
+    + (nEdit ? '<th><button class="btn btn-sm" onclick="opResetOv()" title="수기로 바꾼 레벨·양식을 전부 되돌립니다">↺ 되돌리기 ' + nEdit + '</button></th>' : '<th></th>') + '</tr></thead><tbody>'
     + _op.rows.map(function(r, i){
-      var off = !r.student_code;
+      var off = !r.student_code, o = _op.ov[r.id] || {};
+      var lvs = OP_LV_ORDER.slice(); if(r.level && lvs.indexOf(r.level) === -1) lvs.push(r.level); if(r.baseLevel && lvs.indexOf(r.baseLevel) === -1) lvs.push(r.baseLevel);
+      var lvSel = '<select class="inp" style="padding:3px 6px;font-size:12px' + (o.level !== undefined ? ';border-color:#f59e0b;background:#fffbeb' : '') + '" onchange="opSetLevel(' + i + ', this.value)">'
+        + '<option value=""' + (!r.level ? ' selected' : '') + '>-</option>' + lvs.map(function(v){ return '<option value="' + baEsc(v) + '"' + (v === r.level ? ' selected' : '') + '>' + baEsc(v) + '</option>'; }).join('') + '</select>';
+      var fmSel = '<select class="inp" style="padding:3px 6px;font-size:12px' + (o.form ? ';border-color:#f59e0b;background:#fffbeb' : '') + '" onchange="opSetForm(' + i + ', this.value)">'
+        + Object.keys(OP_FORM_LABEL).map(function(k){ return '<option value="' + k + '"' + (k === r.form ? ' selected' : '') + '>' + OP_FORM_LABEL[k] + '</option>'; }).join('') + '</select>';
       return '<tr><td><input type="checkbox" ' + (r.on && !off ? 'checked' : '') + (off ? ' disabled' : '') + ' onchange="opRowToggle(' + i + ', this.checked)"></td>'
-        + '<td class="' + (off ? 'off' : '') + '"><b>' + baEsc(r.name) + '</b></td><td>' + baEsc([r.school, r.grade].filter(Boolean).join(' ')) + '</td><td>' + baEsc(r.teacherName) + '</td><td>' + baEsc(r.level || '-') + '</td>'
-        + '<td>' + baEsc(OP_FORM_LABEL[r.form]) + '</td><td>' + (off ? '<span style="color:#b91c1c;font-weight:700">미발급</span>' : '<code>' + baEsc(r.student_code) + '</code>') + '</td></tr>';
+        + '<td class="' + (off ? 'off' : '') + '"><b>' + baEsc(r.name) + '</b></td><td>' + baEsc([r.school, r.grade].filter(Boolean).join(' ')) + '</td><td>' + baEsc(r.teacherName) + '</td><td>' + lvSel + '</td>'
+        + '<td>' + fmSel + '</td><td>' + (off ? '<span style="color:#b91c1c;font-weight:700">미발급</span>' : '<code>' + baEsc(r.student_code) + '</code>') + '</td>'
+        + '<td>' + (r.edited ? '<button class="btn btn-sm" onclick="opResetOv(\'' + baEsc(r.id) + '\')" title="이 학생만 되돌리기">↺</button>' : '') + '</td></tr>';
     }).join('') + '</tbody>';
   opUpdateMakeBtn();
 }
 function opRowToggle(i, on){ if(_op.rows[i]) _op.rows[i].on = on; opUpdateMakeBtn(); }
+/* 레벨을 바꾸면 양식은 다시 자동 배정(양식을 따로 고른 적이 없을 때). 양식만 고르면 레벨은 그대로 */
+function opSetLevel(i, v){ var r = _op.rows[i]; if(!r) return; var o = _op.ov[r.id] = _op.ov[r.id] || {}; if(v === (r.baseLevel || '')) delete o.level; else o.level = v; if(!Object.keys(o).length) delete _op.ov[r.id]; opRender(); }
+function opSetForm(i, v){ var r = _op.rows[i]; if(!r) return; var o = _op.ov[r.id] = _op.ov[r.id] || {}; var auto = opFormOf(Object.assign({}, r, { level: o.level !== undefined ? o.level : r.baseLevel })); if(v === auto) delete o.form; else o.form = v; if(!Object.keys(o).length) delete _op.ov[r.id]; opRender(); }
+function opResetOv(id){ if(id) delete _op.ov[id]; else _op.ov = {}; opRender(); }
 function opAllToggle(chk){ _op.rows.forEach(function(r){ if(r.student_code) r.on = chk.checked; }); opRender(); }
 function opTargets(){ return _op.rows.filter(function(r){ return r.on && r.student_code; }); }
 function opUpdateMakeBtn(){ var n = opTargets().length, b = document.getElementById('op-make'); b.disabled = !n || _op.running; b.textContent = '📄 PDF 만들기' + (n ? ' (' + n + '장)' : ''); }
