@@ -2319,6 +2319,8 @@
               <option value="">전체 과정</option>
               <option value="middle">중등</option>
               <option value="high">고등</option>
+              <option value="prep_mid">(예비중)</option>
+              <option value="prep_hi">(예비고)</option>
             </select>
           </div>
           <!-- 학교 필터 -->
@@ -3495,7 +3497,7 @@
         <div class="card" style="border:1.5px solid #bfdbfe;background:#f0f7ff;margin-bottom:14px">
           <div style="font-size:12.5px;color:#1e40af;line-height:1.75">
             · 초6 → 학교명 앞에 <b>(예비중)</b> · 중3 → <b>(예비고)</b> 표시만 붙고 학년은 그대로입니다 · 고3 → <b>졸업 표시</b> (나머지는 학년 +1)<br>
-            · 학교급은 <b>(예비중)/(예비고) 표시 → 학교명 끝글자</b> 순으로 판단합니다 — 월별 수강인원과 같은 기준입니다<br>
+            · 학교급은 <b>(예비중)/(예비고) 표시 → 학교명 끝글자</b> 순으로 판단합니다 — 월별 수강인원은 <b>1월 1일부터</b> 예비고를 고1·예비중을 중1로 집계합니다(그 전엔 중3·초6, 학교명을 고치기 전에도)<br>
             · <b>(예비중)·(예비고) 학생은 학교 발표 뒤 학교명과 학년을 직접 고쳐야</b> 합니다. 학생 목록에 표시해 둡니다<br>
             · <b>예비고는 고등으로 분류되어 포텐셜 미참여</b>로 바뀝니다(승급일 기준 이력). 그 전 회차의 명단·응시 기록은 그대로 남고, 베티 참여 여부는 바뀌지 않습니다<br>
             · 졸업생은 자동으로 빠지지 않습니다. 선생님이 <b>졸업자 일괄 퇴원</b>으로 처리합니다<br>
@@ -8461,7 +8463,7 @@ function _wkPrintFilter(pfx, students){
   });
   var list = (students||[]).filter(function(st){ return vis[st.id]; });
   var parts = [];
-  if(coF) parts.push(coF === 'middle' ? '중등' : coF === 'high' ? '고등' : coF);
+  if(coF) parts.push(coF === 'middle' ? '중등' : coF === 'high' ? '고등' : coF === 'prep_mid' ? '(예비중)' : coF === 'prep_hi' ? '(예비고)' : coF);
   if(scF) parts.push(typeof _schoolOptLabel === 'function' ? _schoolOptLabel(scF) : scF);
   if(grF) parts.push(grF);
   if(lvF) parts.push('레벨 ' + lvF);
@@ -14270,7 +14272,8 @@ function byApplyFilter() {
     if (grF && _gradeKey(s.grade) !== grF) ok = false;
     if (lvF && lv !== lvF) ok = false;
     /* 과정: school_level 이 both 면 양쪽 다, 값이 없으면 거르지 않는다 */
-    if (coF && s.school_level && s.school_level !== 'both' && s.school_level !== coF) ok = false;
+    if (coF === 'prep_mid' || coF === 'prep_hi') { if (_prepKind(s) !== (coF === 'prep_hi' ? '예비고' : '예비중')) ok = false; }   /* (예비중)/(예비고) 표시로 거른다 */
+    else if (coF && s.school_level && s.school_level !== 'both' && s.school_level !== coF) ok = false;
     if (nmF && !_wkNameHit(s, nmF)) ok = false;
     row.style.display = ok ? '' : 'none';
     if (ok) shown++;
@@ -20242,7 +20245,7 @@ async function generateTeacherMonthlyReport() {
       db.from('classes').select('id,name,teacher_id')
         .eq('teacher_id', currentUser.id).eq('active', true),
       db.from('users')
-        .select('id,name,school,grade,teacher_id,class_id,status,enrolled_at,withdrawn_at,last_class_date,naje_steps,withdraw_reason')
+        .select('id,name,school,grade,teacher_id,class_id,status,enrolled_at,withdrawn_at,last_class_date,naje_steps,withdraw_reason,promoted_year')
         .eq('role','student').eq('teacher_id', currentUser.id)
         .or('status.eq.active,and(status.eq.inactive,last_class_date.gte.'+monthStart+'),and(status.eq.inactive,and(last_class_date.is.null,withdrawn_at.gte.'+monthStart+'))'),
       db.from('users')
@@ -20558,7 +20561,7 @@ async function generateMonthlyReport() {
 
     var _qClasses = db.from('classes').select('id,name,teacher_id').eq('active', true);
     var _qStudents = db.from('users')
-        .select('id,name,school,grade,teacher_id,class_id,status,enrolled_at,withdrawn_at,last_class_date,naje_steps,withdraw_reason')
+        .select('id,name,school,grade,teacher_id,class_id,status,enrolled_at,withdrawn_at,last_class_date,naje_steps,withdraw_reason,promoted_year')
         .eq('role','student').eq('is_test', false)
         .or('status.eq.active,and(status.eq.inactive,last_class_date.gte.'+monthStart+'),and(status.eq.inactive,and(last_class_date.is.null,withdrawn_at.gte.'+monthStart+'))');
     var _qNew = db.from('users')
@@ -21151,7 +21154,7 @@ function mrBuildBranchSummaryTable(results, d, bName) {
   function slv(s) {
     var sc = (s.school || '').toLowerCase();
     var cn = (classMap[s.class_id] ? classMap[s.class_id].name : '').toLowerCase();
-    var pl = _prepLevelOf(sc); if(pl) return pl;   // '(예비고) ○○중' 은 고등, '(예비중) ○○초' 는 중등
+    var pa = _prepLevelAt(s, d.monthEnd); if(pa) return pa.level;   // 예비고·예비중: 1월 1일 전엔 중등·초등, 이후 고등·중등 (_prepLevelAt)
     if(/고등학교$|고$/.test(sc)) return 'high';
     if(/중학교$|중$/.test(sc)) return 'middle';
     if(/초등학교$|초$/.test(sc)) return 'elem';
@@ -21254,7 +21257,7 @@ function mrBuildBranchSummaryTable(results, d, bName) {
     var sc=(s.school||'').trim();
     var cn=(classMap[s.class_id]?classMap[s.class_id].name:'').trim();
     // 학교명 끝으로 학교급 판단 (○○고/○○고등학교, ○○중/중학교, ○○초/초등학교) — (예비중)/(예비고) 표시가 앞에 있으면 그게 먼저
-    var pl=_prepLevelOf(sc); if(pl) return pl;
+    var pa=_prepLevelAt(s, d.monthEnd); if(pa) return pa.level;   // 예비고·예비중는 기준일로 판정
     if(/고등학교$|고$/.test(sc)) return 'high';
     if(/중학교$|중$/.test(sc)) return 'middle';
     if(/초등학교$|초$/.test(sc)) return 'elem';
@@ -21264,7 +21267,7 @@ function mrBuildBranchSummaryTable(results, d, bName) {
     if(/초등학교$|초$/.test(cn)) return 'elem';
     return 'high';
   }
-  function _gnum(s){ var m=(s.grade||'').match(/\d+/); return m?parseInt(m[0],10):0; }
+  function _gnum(s){ var pa=_prepLevelAt(s, d.monthEnd); if(pa) return pa.grade; var m=(s.grade||'').match(/\d+/); return m?parseInt(m[0],10):0; }
   function _gradeDistTable(){
     var gm={elem:{},middle:{},high:{}};
     ae.forEach(function(s){ var lv=_glv(s), g=_gnum(s); if(g>0) gm[lv][g]=(gm[lv][g]||0)+1; });
@@ -21280,6 +21283,7 @@ function mrBuildBranchSummaryTable(results, d, bName) {
     return '<div style="background:#fff;border:1.5px solid #e2e8f0;border-radius:14px;overflow:hidden;margin-bottom:16px;box-shadow:0 2px 8px rgba(0,0,0,0.06)">'
       +'<div style="background:linear-gradient(135deg,#4C1D95,#5B21B6);padding:12px 18px;display:flex;align-items:center;gap:10px">'
         +'<span style="font-size:15px;font-weight:800;color:#fff">③ 학년별 분포 (말일 기준)</span>'
+        +'<span style="font-size:11px;color:rgba(255,255,255,0.8);font-weight:600">(예비고)·(예비중)은 12월까지 중3·초6, 1월부터 고1·중1</span>'
         +(bName?'<span style="background:rgba(255,255,255,0.22);color:#fff;font-size:13px;font-weight:700;padding:3px 12px;border-radius:20px;white-space:nowrap">📍 '+bName+'</span>':'')
       +'</div>'
       +'<table style="width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed">'
@@ -36192,6 +36196,19 @@ function _prepKind(s) {
 }
 function _isPrepSchool(s) { return !!_prepKind(s); }
 /* 학교명(문자열)만으로 — 월별 수강인원 slv/_glv 가 끝글자보다 먼저 본다 */
+/* [월별 수강인원] 기준일(해당 월 말일)에 따른 예비 학생의 학교급·학년 (2026-12-11 사용자 결정)
+   1월 1일 전: (예비고)=중등 3학년 · (예비중)=초등 6학년 / 1월 1일부터: 고등 1학년 · 중등 1학년 — 학교명을 고치기 전에도 반영.
+   기준 연도는 users.promoted_year(승급 때 기록), 없으면 리포트 월이 7~12월이면 다음 해, 1~6월이면 올해 1월 1일. */
+function _prepLevelAt(s, ymd) {
+  var k = _prepKind(s); if (!k) return null;
+  ymd = String(ymd || '');
+  var y = parseInt(ymd.slice(0, 4), 10), m = parseInt(ymd.slice(5, 7), 10);
+  if (!y || !m) { var dn = new Date(); y = dn.getFullYear(); m = dn.getMonth() + 1; ymd = y + '-' + String(m).padStart(2, '0') + '-28'; }
+  var flip = parseInt(s.promoted_year, 10) || (m >= 7 ? y + 1 : y);
+  var after = ymd >= (flip + '-01-01');
+  if (k === '예비고') return after ? { level: 'high', grade: 1 } : { level: 'middle', grade: 3 };
+  return after ? { level: 'middle', grade: 1 } : { level: 'elem', grade: 6 };
+}
 function _prepLevelOf(school) {
   var k = _prepKind({ school: school });
   return k === '예비고' ? 'high' : (k === '예비중' ? 'middle' : '');
