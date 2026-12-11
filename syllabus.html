@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 진도계획서 제작 [v2.24-nofeat]</title>
+<title>BMAPS · 진도계획서 제작 [v2.25-books]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <style>
@@ -549,7 +549,7 @@
   <!-- 상단바 -->
   <div class="topbar" id="syl-topbar" style="display:none">
     <span class="tb-title">📑 진도계획서 제작</span>
-    <span class="tb-ver" id="syl-ver">v2.24-nofeat</span>
+    <span class="tb-ver" id="syl-ver">v2.25-books</span>
     <span class="tb-spacer"></span>
     <span id="syl-editor-actions" style="display:none">
       <span class="exp-status" id="syl-exp-status-tb"></span>
@@ -942,7 +942,7 @@
   const db = createClient(SUPABASE_URL, SUPABASE_KEY);
 
   /* [VERSION] 버전 박기 (혼동 방지 — 줄수 아닌 정의존재로 검증) */
-  window.SYLLABUS_VERSION = 'v2.24-nofeat';
+  window.SYLLABUS_VERSION = 'v2.25-books';
   console.log('SYLLABUS build:', window.SYLLABUS_VERSION);
 
   let currentUser = null;
@@ -3949,13 +3949,13 @@
     _sylCls.teacherId = teacherId; _sylCls.recs = recs || []; _sylCls.list = []; _sylCls.hist = {}; _sylCls.tname = tname || ''; _sylCls.branch = branch || '';
     if(!teacherId) return;
     try {
-      var r = await db.from('classes').select('id,name,active,class_days,class_time,school_level,created_at').eq('teacher_id', teacherId).order('name');
+      var r = await db.from('classes').select('id,name,active,class_days,class_time,school_level,book_main,book_sub,created_at').eq('teacher_id', teacherId).order('name');
       if(r.error) throw r.error;
       _sylCls.list = r.data || [];
       var ids = {}; _sylCls.list.forEach(function(c){ ids[c.id] = 1; });
       var extra = [];
       _sylCls.recs.forEach(function(rec){ (rec.courses || []).forEach(function(c){ if(c && c.class_id && !ids[c.class_id] && extra.indexOf(c.class_id) < 0) extra.push(c.class_id); }); });
-      if(extra.length){ var r2 = await db.from('classes').select('id,name,active,class_days,class_time,school_level,created_at').in('id', extra); (r2.data || []).forEach(function(c){ c._moved = true; _sylCls.list.push(c); }); }
+      if(extra.length){ var r2 = await db.from('classes').select('id,name,active,class_days,class_time,school_level,book_main,book_sub,created_at').in('id', extra); (r2.data || []).forEach(function(c){ c._moved = true; _sylCls.list.push(c); }); }
       var allIds = _sylCls.list.map(function(c){ return c.id; });
       if(allIds.length){ var h = await db.from('class_name_history').select('class_id,old_name,new_name,changed_at').in('class_id', allIds).order('changed_at'); (h.data || []).forEach(function(x){ (_sylCls.hist[x.class_id] = _sylCls.hist[x.class_id] || []).push(x); }); }
     } catch(e){ console.warn('[class link] load', e); }
@@ -4090,13 +4090,16 @@
   async function sylClsFill(){
     if(!state || !state.class_id) return;
     var c = sylClsById(state.class_id);
-    if(!c){ try { var r = await db.from('classes').select('id,name,active,class_days,class_time,school_level').eq('id', state.class_id).maybeSingle(); c = r.data; if(c) _sylCls.list.push(c); } catch(e){} }
+    if(!c){ try { var r = await db.from('classes').select('id,name,active,class_days,class_time,school_level,book_main,book_sub').eq('id', state.class_id).maybeSingle(); c = r.data; if(c) _sylCls.list.push(c); } catch(e){} }
     if(!c){ alert('반 정보를 찾지 못했습니다'); return; }
     var period = state.period || sylTargetPeriod(), nm = sylClassNameAt(c, period), filled = [];
     if(!String(state.course || '').trim()){ state.course = nm; filled.push('강좌명'); }
     if(!String(state.time || '').trim() && sylClsDays(c)){ state.time = sylClsDays(c); filled.push('시간'); }
     if(!String(state.grade || '').trim() && sylClsLevel(c)){ state.grade = sylClsLevel(c); filled.push('학년'); }
     var tgt = sylTarget(); if(!String(state.teacher || '').trim() && tgt && tgt.name){ state.teacher = tgt.name; filled.push('선생님'); }
+    /* [v2.25] 반 카드의 주교재·부교재(classes.book_main/book_sub)도 빈 칸만 채운다 */
+    if(!String(state.bookMain || '').trim() && String(c.book_main || '').trim()){ state.bookMain = String(c.book_main).trim(); filled.push('주교재'); }
+    if(!String(state.bookSub || '').trim() && String(c.book_sub || '').trim()){ state.bookSub = String(c.book_sub).trim(); filled.push('부교재'); }
     state.class_name = nm;
     sylRenderTabs(); rebindAndRender();
     alert(filled.length ? '✅ ' + filled.join('·') + ' 칸을 채웠습니다 (이미 적힌 칸은 그대로)' : '채울 빈 칸이 없습니다');
@@ -4227,7 +4230,7 @@
     html += '<span class="ctab-count">강좌 ' + sylDoc.courses.length + '개</span>';
     // [CLASS LINK] 활성 강좌가 반 연결이면: 반 정보 채우기(선택) · 이 반에 한 장 더
     var ac = sylDoc.courses[sylDoc.active];
-    if(ac && ac.class_id) html += '<span class="syl-cls-tools"><button type="button" onclick="sylClsFill()" title="반 이름·요일·시간·학교급을 빈 칸에만 채웁니다">🏫 반 정보 채우기</button><button type="button" onclick="sylClsAddSheet()">＋ 이 반에 한 장 더</button></span>';
+    if(ac && ac.class_id) html += '<span class="syl-cls-tools"><button type="button" onclick="sylClsFill()" title="반 이름·요일·시간·학교급·주교재·부교재를 빈 칸에만 채웁니다">🏫 반 정보 채우기</button><button type="button" onclick="sylClsAddSheet()">＋ 이 반에 한 장 더</button></span>';
     box.innerHTML = html;
     if(typeof sylUpdateNewBtnState==='function') sylUpdateNewBtnState();
   }
