@@ -2,7 +2,9 @@
    흐름: 사진 → 회색조 축소 → 기준 마크(검정-흰-검정 정사각형) 4개 찾기 → 방향 판정(오른쪽 위만 중심점 없음)
         → 호모그래피(mm→px) → 칸마다 채움률 측정(종이 흰색·마크 검정으로 정규화) → 문항별 판정
    양식 정의는 assets/omr-forms.json (칸 중심 mm 좌표). 결과는 window.OmrEngine.analyze(img, form, opts)
-   v6: form.code(코드번호 자리 1~8 → ⓪~⑨ 칸)가 있으면 결과 .code {value,digits,status} 를 더하고, quality.fitScore 로 양식 자동 판별을 돕는다 */
+   v6: form.code(코드번호 자리 1~8 → ⓪~⑨ 칸)가 있으면 결과 .code {value,digits,status} 를 더하고, quality.fitScore 로 양식 자동 판별을 돕는다
+   v7: opts.allow3 (스캔 PDF 전용) — 귀퉁이 표식이 3개만 온전하면(한 개가 종이 끝에서 잘리거나 없음) 평행사변형으로 네 번째를 복원한다.
+       스캔은 원근 왜곡이 없어 3점이면 충분. 사진 경로(bety-omr)는 옵션을 주지 않으므로 종전과 같다. 복원하면 quality.warnings 에 code 'fid3' */
 (function(){
   'use strict';
 
@@ -59,7 +61,8 @@
 
   /* ── 기준 마크 찾기 ────────────────────────────────────────
      바깥 검정 테두리(두께 25%) 안에 흰 정사각형(50%), 그 안에 검정 점(20%, 오른쪽 위만 없음) */
-  function findFiducials(gray){
+  function findFiducials(gray, opts){
+    opts = opts || {};
     var g = gray.g, w = gray.w, h = gray.h, S = integral(g, w, h);
     var est = Math.max(w, h) * (7 / 297);                     /* 마크 한 변(px) 어림 — 종이가 화면을 거의 채울 때 */
     /* 패턴 점수: 바깥 테두리(검정) 대비 안쪽 사각형(흰) — 적분영상 상자 평균만 써서 끊긴 테두리·흐림에도 강하다 */
@@ -96,9 +99,7 @@
       for(var i = 0; i < grid.length && top.length < 6; i++){ var c = grid[i]; if(top.some(function(t){ return Math.hypot(t.cx - c.cx, t.cy - c.cy) < Math.max(t.size, c.size) * 1.5; })) continue; top.push(refine(c, step)); }
       return top.filter(function(t){ return t.valid; });
     });
-    if(lists.some(function(l){ return !l.length; })) return { ok: false, reason: 'fiducials', found: lists.filter(function(l){ return l.length; }).length, cands: lists };
     /* 조합 고르기: 크기 비슷, 볼록, 가로/세로 비율이 답안지(≈1.45)에 가깝고, 마주보는 변 길이 비슷 */
-    var bestQ = null;
     function quadScore(tl, tr, bl, br){
       var sz = [tl.size, tr.size, bl.size, br.size], smin = Math.min.apply(null, sz), smax = Math.max.apply(null, sz); if(smax > smin * 1.3) return null;
       var top = Math.hypot(tr.cx - tl.cx, tr.cy - tl.cy), bot = Math.hypot(br.cx - bl.cx, br.cy - bl.cy), lef = Math.hypot(bl.cx - tl.cx, bl.cy - tl.cy), rig = Math.hypot(br.cx - tr.cx, br.cy - tr.cy);
@@ -111,18 +112,91 @@
       var expTop = ((tl.size + tr.size) / 2) * (282 / 7); if(top / expTop > 1.45 || expTop / top > 1.45) return null;   /* 렌즈 왜곡으로 귀퉁이 마크가 작아 보일 수 있어 여유 */
       return tl.s + tr.s + bl.s + br.s - (smax / smin - 1) * 80 - Math.abs(top / expTop - 1) * 40;
     }
-    lists[0].forEach(function(tl){ lists[1].forEach(function(tr){ lists[2].forEach(function(bl){ lists[3].forEach(function(br){
-      var qs = quadScore(tl, tr, bl, br); if(qs != null && (!bestQ || qs > bestQ.q)) bestQ = { q: qs, p: [tl, tr, bl, br] };
-    }); }); }); });
-    if(!bestQ) return { ok: false, reason: 'fiducials_geom', found: 4, cands: lists };
-    var pick = bestQ.p.slice();
-    /* 방향: 점이 없는 마크가 '오른쪽 위'. 중심 기준 각도로 시계 방향 정렬 */
-    var mx = pick.reduce(function(a, c){ return a + c.cx; }, 0) / 4, my = pick.reduce(function(a, c){ return a + c.cy; }, 0) / 4;
-    pick.sort(function(a, b){ return Math.atan2(a.cy - my, a.cx - mx) - Math.atan2(b.cy - my, b.cx - mx); });
-    var noDot = pick.map(function(c, i){ return { i: i, c: (c.dot - c.outer) / Math.max(1, c.inner - c.outer) }; }).sort(function(a, b){ return b.c - a.c; })[0].i;
-    var TR = pick[noDot], BR = pick[(noDot + 1) % 4], BL = pick[(noDot + 2) % 4], TL = pick[(noDot + 3) % 4];
-    [TL, TR, BR, BL].forEach(function(c){ c.ring = c.inner; });
-    return { ok: true, TL: TL, TR: TR, BR: BR, BL: BL, cands: pick, rotated: !(TL.cx < TR.cx && TL.cy < BL.cy) };
+    /* 네 마크 → 방향 정리. 점이 없는 마크가 '오른쪽 위'. 중심 기준 각도로 시계 방향 정렬.
+       synthetic(복원 마크)은 점 측정이 없으니, 실제 마크 중에 '점 없음'이 분명한 것이 있으면 그것을, 없으면 복원 마크를 오른쪽 위로 본다 */
+    function orient(pick4, from3){
+      var pick = pick4.slice();
+      var mx = pick.reduce(function(a, c){ return a + c.cx; }, 0) / 4, my = pick.reduce(function(a, c){ return a + c.cy; }, 0) / 4;
+      pick.sort(function(a, b){ return Math.atan2(a.cy - my, a.cx - mx) - Math.atan2(b.cy - my, b.cx - mx); });
+      var cs = pick.map(function(c, i){ return { i: i, c: c.synthetic ? -1 : (c.dot - c.outer) / Math.max(1, c.inner - c.outer) }; }).sort(function(a, b){ return b.c - a.c; });
+      var noDot = cs[0].i;
+      if(from3 && cs[0].c < 0.5){
+        var nSyn = pick.filter(function(c){ return c.synthetic; }).length;
+        if(nSyn === 1){ for(var i = 0; i < 4; i++) if(pick[i].synthetic) noDot = i; }
+        else {
+          /* 복원 2개(2점 복원): 실제 마크 둘 다 점이 있으면 실제 쌍은 (BL,BR: 긴 변) 또는 (BL,TL: 짧은 변).
+             시계 방향 TR→BR→BL→TL 이므로 긴 변이면 TR = 첫 실제 마크 바로 앞 복원, 짧은 변이면 TR = 마지막 실제 마크 바로 뒤 복원 */
+          var firstReal = -1; for(var i2 = 0; i2 < 4; i2++){ if(!pick[i2].synthetic && pick[(i2 + 3) % 4].synthetic){ firstReal = i2; break; } }
+          if(firstReal >= 0){ var lastReal = (firstReal + 1) % 4; var R0 = pick[firstReal], R1 = pick[lastReal]; var longSide = Math.abs(R1.cx - R0.cx) > Math.abs(R1.cy - R0.cy);
+            noDot = longSide ? (firstReal + 3) % 4 : (lastReal + 1) % 4; }
+        }
+      }
+      var TR = pick[noDot], BR = pick[(noDot + 1) % 4], BL = pick[(noDot + 2) % 4], TL = pick[(noDot + 3) % 4];
+      [TL, TR, BR, BL].forEach(function(c){ c.ring = c.inner; });
+      return { ok: true, TL: TL, TR: TR, BR: BR, BL: BL, cands: pick, rotated: !(TL.cx < TR.cx && TL.cy < BL.cy), from3: !!from3 };
+    }
+    function solve4(L){
+      if(L.some(function(l){ return !l.length; })) return { ok: false, reason: 'fiducials', found: L.filter(function(l){ return l.length; }).length, cands: L };
+      var bestQ = null;
+      L[0].forEach(function(tl){ L[1].forEach(function(tr){ L[2].forEach(function(bl){ L[3].forEach(function(br){
+        var qs = quadScore(tl, tr, bl, br); if(qs != null && (!bestQ || qs > bestQ.q)) bestQ = { q: qs, p: [tl, tr, bl, br] };
+      }); }); }); });
+      if(!bestQ) return { ok: false, reason: 'fiducials_geom', found: 4, cands: L };
+      return orient(bestQ.p, false);
+    }
+    /* v7: 3점 복원(스캔 전용). 영역 순서 0=왼위 1=오른위 2=왼아래 3=오른아래, 빠진 귀퉁이 m 의 대각 d=3-m, 이웃 a·b → P_m = P_a + P_b − P_d.
+       d 에서의 각이 직각(스캔은 직사각형)이고 크기가 비슷한 조합만, 완성한 사각형이 quadScore 를 통과해야 한다 */
+    function solve3(L){
+      var best = null;
+      for(var m = 0; m < 4; m++){
+        var d = 3 - m, nb = [0, 1, 2, 3].filter(function(i){ return i !== m && i !== d; }), a = nb[0], b = nb[1];
+        L[d].forEach(function(pd){ L[a].forEach(function(pa){ L[b].forEach(function(pb){
+          var sz = [pd.size, pa.size, pb.size]; if(Math.max.apply(null, sz) > Math.min.apply(null, sz) * 1.3) return;
+          var ux = pa.cx - pd.cx, uy = pa.cy - pd.cy, vx = pb.cx - pd.cx, vy = pb.cy - pd.cy;
+          var cosA = (ux * vx + uy * vy) / Math.max(1, Math.hypot(ux, uy) * Math.hypot(vx, vy)); if(Math.abs(cosA) > 0.08) return;
+          var syn = { cx: pa.cx + pb.cx - pd.cx, cy: pa.cy + pb.cy - pd.cy, size: (pd.size + pa.size + pb.size) / 3, s: (pd.s + pa.s + pb.s) / 3,
+                      outer: (pd.outer + pa.outer + pb.outer) / 3, inner: (pd.inner + pa.inner + pb.inner) / 3, paper: (pd.paper + pa.paper + pb.paper) / 3, dot: 0, hasDot: true, valid: true, synthetic: true };
+          var q4 = [null, null, null, null]; q4[m] = syn; q4[d] = pd; q4[a] = pa; q4[b] = pb;
+          var qs = quadScore(q4[0], q4[1], q4[2], q4[3]); if(qs == null) return;
+          qs -= Math.abs(cosA) * 400;                                   /* 직각에 가까울수록 우선 */
+          if(!best || qs > best.q) best = { q: qs, p: q4 };
+        }); }); });
+      }
+      if(!best) return { ok: false, reason: 'fiducials', found: L.filter(function(l){ return l.length; }).length, cands: L };
+      return orient(best.p, true);
+    }
+    /* v7: 2점 복원(스캔 전용) — 이웃한 두 귀퉁이만 온전할 때(아래 두 개가 종이 끝에서 잘린 스캔). 스캔은 등방 축척이라 두 점이 회전·축척을 정하고,
+       나머지 두 점은 수직 방향으로 알려진 변 길이(긴 변 282 : 짧은 변 195mm)만큼. 어느 변인지는 양식 방향(가로)에서 쌍 벡터가 가로/세로인지로 안다 */
+    function solve2(L){
+      var pairs = [[0, 1], [2, 3], [0, 2], [1, 3]], best = null;
+      pairs.forEach(function(pr){
+        L[pr[0]].forEach(function(pa){ L[pr[1]].forEach(function(pb){
+          if(Math.max(pa.size, pb.size) > Math.min(pa.size, pb.size) * 1.3) return;
+          var vx = pb.cx - pa.cx, vy = pb.cy - pa.cy, len = Math.hypot(vx, vy), sz = (pa.size + pb.size) / 2;
+          var longSide = Math.abs(vx) > Math.abs(vy), expLen = sz * ((longSide ? 282 : 195) / 7);
+          if(len / expLen > 1.45 || expLen / len > 1.45) return;
+          var other = longSide ? len * (195 / 282) : len * (282 / 195);
+          var nx = -vy / len, ny = vx / len;                                      /* 수직 단위벡터, 화면 중심 쪽으로 */
+          var mx = (pa.cx + pb.cx) / 2, my = (pa.cy + pb.cy) / 2; if(nx * (w / 2 - mx) + ny * (h / 2 - my) < 0){ nx = -nx; ny = -ny; }
+          function syn(c){ return { cx: c.cx + nx * other, cy: c.cy + ny * other, size: sz, s: (pa.s + pb.s) / 2, outer: (pa.outer + pb.outer) / 2, inner: (pa.inner + pb.inner) / 2, paper: (pa.paper + pb.paper) / 2, dot: 0, hasDot: true, valid: true, synthetic: true }; }
+          var q4 = [null, null, null, null], sa = syn(pa), sb = syn(pb);
+          var idx = { '0,1': [2, 3], '2,3': [0, 1], '0,2': [1, 3], '1,3': [0, 2] }[pr.join(',')];
+          q4[pr[0]] = pa; q4[pr[1]] = pb; q4[idx[0]] = sa; q4[idx[1]] = sb;
+          var qs = quadScore(q4[0], q4[1], q4[2], q4[3]); if(qs == null) return;
+          if(!best || qs > best.q) best = { q: qs, p: q4 };
+        }); });
+      });
+      if(!best) return { ok: false, reason: 'fiducials', found: L.filter(function(l){ return l.length; }).length, cands: L };
+      var r = orient(best.p, true); r.from2 = true; return r;
+    }
+    if(!opts.allow3) return solve4(lists);
+    /* 스캔 모드: 화면 가장자리에 걸린(잘린) 마크는 중심이 밀려 있으니 빼고 4점 → 안 되면 3점 복원 → 그래도 안 되면 종전 그대로 */
+    function clipped(c){ var hs = c.size * 0.5; return c.cx - hs < 0 || c.cy - hs < 0 || c.cx + hs > w - 1 || c.cy + hs > h - 1; }
+    var Lc = lists.map(function(l){ return l.filter(function(c){ return !clipped(c); }); });
+    var r = solve4(Lc); if(r.ok) return r;
+    var r3 = solve3(Lc); if(r3.ok) return r3;
+    var r2 = solve2(Lc); if(r2.ok) return r2;
+    return solve4(lists);
   }
 
   /* ── 호모그래피 (4점 DLT) ─────────────────────────────────── */
@@ -226,7 +300,7 @@
     var full = toGray(src, 2400);                                   /* 측정용(세밀) */
     var small = toGray(src, 1400);                                  /* 마크 찾기용 */
     var q = { longSide: Math.max(src.naturalWidth || src.width, src.naturalHeight || src.height), warnings: [] };
-    var fd = findFiducials(small);
+    var fd = findFiducials(small, { allow3: !!opts.allow3 });
     if(!fd.ok) return { ok: false, reason: fd.reason, message: fd.reason === 'fiducials_geom' ? '네 모서리 표식의 배치가 답안지 모양과 맞지 않아요. 답안지 전체가 평평하게 보이도록 다시 찍어 주세요.' : '네 모서리의 검은 표식이 모두 보이게 찍어 주세요 (' + (fd.found || 0) + '개만 보임).', quality: q, debug: fd };
     var k = full.w / small.w;                                      /* small → full 배율 */
     var F = form.fiducials, src4 = [[F.TL.cx, F.TL.cy], [F.TR.cx, F.TR.cy], [F.BR.cx, F.BR.cy], [F.BL.cx, F.BL.cy]];
@@ -251,6 +325,7 @@
     });
     if(auxFound >= 2){ var H2 = homographyLS(srcN, dstN); if(H2) H = H2; }
     q.auxFound = auxFound;
+    if(fd.from3) q.warnings.push({ code: 'fid3', text: fd.from2 ? '귀퉁이 표식이 2개만 온전해 나머지를 계산으로 복원했어요(아래쪽이 잘린 스캔). 결과를 한 번 더 확인해 주세요.' : '귀퉁이 표식 3개로 위치를 복원했어요(하나는 잘림). 결과를 한 번 더 확인해 주세요.' });
     /* 품질: 답안지 폭(px) · 기울기 · 선명도 · 대비 */
     var pxPerMmX = Math.hypot(dst4[1][0] - dst4[0][0], dst4[1][1] - dst4[0][1]) / (F.TR.cx - F.TL.cx);
     var pxPerMmY = Math.hypot(dst4[3][0] - dst4[0][0], dst4[3][1] - dst4[0][1]) / (F.BL.cy - F.TL.cy);
