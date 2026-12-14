@@ -19214,6 +19214,21 @@ async function saveDeskAccount() {
 async function deleteDeskAccount(id, name) {
   if (!confirm('데스크 계정 ' + name + '을 삭제하시겠습니까?')) return;
   try {
+    /* 2026-12-14: 인수인계서를 한 번만 열어도 그 주 날짜 줄 7개가 이 계정(desk_id)으로 자동 생성되고,
+       FK 가 삭제를 막아 'handover_notes_desk_id_fkey' 오류가 났다.
+       → 내용이 전부 빈 줄은 먼저 지우고, 실제 기록이 남아 있으면 삭제를 멈추고 안내한다. */
+    var hn = await db.from('handover_notes').select('id,worker_name,content,student_notes,handover_to_next').eq('desk_id', id);
+    if (hn.error) throw hn.error;
+    var hnRows = hn.data || [];
+    var hnEmpty = hnRows.filter(function(r){ return !((r.worker_name||'').trim() || (r.content||'').trim() || (r.student_notes||'').trim() || (r.handover_to_next||'').trim()); });
+    if (hnEmpty.length < hnRows.length) {
+      alert('이 계정의 인수인계 기록 ' + (hnRows.length - hnEmpty.length) + '건이 남아 있어 삭제할 수 없습니다.\n인수인계서에서 해당 관의 기록을 정리한 뒤 다시 시도하세요.');
+      return;
+    }
+    if (hnEmpty.length) {
+      var hd = await db.from('handover_notes').delete().in('id', hnEmpty.map(function(r){ return r.id; }));
+      if (hd.error) throw hd.error;
+    }
     var {error} = await db.from('users').delete().eq('id', id);
     if (error) throw error;
     await loadAdminData([id]);
