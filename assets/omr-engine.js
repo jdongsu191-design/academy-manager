@@ -3,6 +3,7 @@
         → 호모그래피(mm→px) → 칸마다 채움률 측정(종이 흰색·마크 검정으로 정규화) → 문항별 판정
    양식 정의는 assets/omr-forms.json (칸 중심 mm 좌표). 결과는 window.OmrEngine.analyze(img, form, opts)
    v6: form.code(코드번호 자리 1~8 → ⓪~⑨ 칸)가 있으면 결과 .code {value,digits,status} 를 더하고, quality.fitScore 로 양식 자동 판별을 돕는다
+   v7.2: 스캔 전용 — 표식 해 여러 개(4점·3점·2점)를 모두 맞춰 보고 보조 표식·칸 오차로 고름(warnings 'alt')
    v7.1: 복원 쪽은 정방향·180° 둘 다 재 보고 칸 오차 작은 쪽(warnings 'flip')
    v7: opts.allow3 (스캔 PDF 전용) — 귀퉁이 표식이 3개만 온전하면(한 개가 종이 끝에서 잘리거나 없음) 평행사변형으로 네 번째를 복원한다.
        스캔은 원근 왜곡이 없어 3점이면 충분. 사진 경로(bety-omr)는 옵션을 주지 않으므로 종전과 같다. 복원하면 quality.warnings 에 code 'fid3' */
@@ -194,10 +195,14 @@
     /* 스캔 모드: 화면 가장자리에 걸린(잘린) 마크는 중심이 밀려 있으니 빼고 4점 → 안 되면 3점 복원 → 그래도 안 되면 종전 그대로 */
     function clipped(c){ var hs = c.size * 0.5; return c.cx - hs < 0 || c.cy - hs < 0 || c.cx + hs > w - 1 || c.cy + hs > h - 1; }
     var Lc = lists.map(function(l){ return l.filter(function(c){ return !clipped(c); }); });
-    var r = solve4(Lc); if(r.ok) return r;
-    var r3 = solve3(Lc); if(r3.ok) return r3;
-    var r2 = solve2(Lc); if(r2.ok) return r2;
-    return solve4(lists);
+    /* v7.2: 4점 조합이 나와도 바로 믿지 않는다 — 답안지 안쪽 인쇄물 네 군데가 우연히 비율을 맞추면 가짜 4점이 채택되던 일(12/15 다른 PC).
+       해가 되는 경로(4점·3점 복원·2점 복원·잘린 것 포함 4점)를 전부 모아 alts 로 넘기고, analyze 가 실제로 맞춰 본 뒤 보조 표식·칸 오차로 고른다 */
+    var sols = [solve4(Lc), solve3(Lc), solve2(Lc), solve4(lists)].filter(function(x){ return x.ok; });
+    if(!sols.length) return solve4(lists);
+    var uniq = [];
+    sols.forEach(function(x){ if(!uniq.some(function(u){ return ['TL','TR','BR','BL'].every(function(k){ return Math.hypot(u[k].cx - x[k].cx, u[k].cy - x[k].cy) < 3; }); })) uniq.push(x); });
+    uniq[0].alts = uniq.slice(1);
+    return uniq[0];
   }
 
   /* ── 호모그래피 (4점 DLT) ─────────────────────────────────── */
@@ -305,17 +310,35 @@
     if(!fd.ok) return { ok: false, reason: fd.reason, message: fd.reason === 'fiducials_geom' ? '네 모서리 표식의 배치가 답안지 모양과 맞지 않아요. 답안지 전체가 평평하게 보이도록 다시 찍어 주세요.' : '네 모서리의 검은 표식이 모두 보이게 찍어 주세요 (' + (fd.found || 0) + '개만 보임).', quality: q, debug: fd };
     /* v7.1: 표식을 복원한 쪽은 방향(점 없는 마크 = 오른쪽 위)을 점 하나로만 정하면 뒤집힐 수 있다
        → 정방향과 180° 를 둘 다 측정해 칸 오차(snapMeanMm)가 뚜렷이 작은 쪽을 택한다(복원하지 않은 쪽은 종전대로 한 번) */
-    var r1 = measure(fd);
-    if(opts.allow3 && fd.from3 && r1.ok){
-      var fdF = { ok: true, TL: fd.BR, TR: fd.BL, BR: fd.TL, BL: fd.TR, cands: fd.cands, rotated: !fd.rotated, from3: fd.from3, from2: fd.from2, flipped: true };
-      var r2 = null; try { r2 = measure(fdF); } catch(e){ r2 = null; }
-      if(r2 && r2.ok && (r2.quality.snapMeanMm || 0) < (r1.quality.snapMeanMm || 0) - 0.15){
-        r2.quality.warnings.push({ code: 'flip', text: '방향을 180° 돌려 다시 맞췄어요(표식 점 판독이 흔들림). 결과를 한 번 더 확인해 주세요.' });
-        r2.quality.altSnapMm = r1.quality.snapMeanMm; return r2;
+    function measureFlip(fd){   /* 한 해를 재고, 복원 해면 180° 도 재서 나은 쪽 */
+      var r1 = measure(fd);
+      if(opts.allow3 && fd.from3 && r1.ok){
+        var fdF = { ok: true, TL: fd.BR, TR: fd.BL, BR: fd.TL, BL: fd.TR, cands: fd.cands, rotated: !fd.rotated, from3: fd.from3, from2: fd.from2, flipped: true };
+        var r2 = null; try { r2 = measure(fdF); } catch(e){ r2 = null; }
+        if(r2 && r2.ok && (r2.quality.snapMeanMm || 0) < (r1.quality.snapMeanMm || 0) - 0.15){
+          r2.quality.warnings.push({ code: 'flip', text: '방향을 180° 돌려 다시 맞췄어요(표식 점 판독이 흔들림). 결과를 한 번 더 확인해 주세요.' });
+          r2.quality.altSnapMm = r1.quality.snapMeanMm; return r2;
+        }
+        r1.quality.altSnapMm = r2 && r2.ok ? r2.quality.snapMeanMm : null;
       }
-      r1.quality.altSnapMm = r2 && r2.ok ? r2.quality.snapMeanMm : null;
+      return r1;
     }
-    return r1;
+    /* v7.2(스캔 전용): 후보 해를 차례로 맞춰 보고 — 보조 표식 2개 이상 + 칸 오차 0.8mm 미만이면 그 자리에서 채택,
+       아니면 끝까지 본 뒤 (보조 표식 ≥2 우선, 칸 오차 작은 순) 으로 고른다. 고른 해가 첫 해가 아니면 warnings 'alt' */
+    var alts = (opts.allow3 && fd.alts) ? [fd].concat(fd.alts) : [fd], tried = [];
+    for(var ai = 0; ai < alts.length; ai++){
+      var ri; try { ri = measureFlip(alts[ai]); } catch(e){ ri = null; }
+      if(!ri) continue;
+      if(!ri.ok){ if(ai === 0 && alts.length === 1) return ri; tried.push({ i: ai, r: ri, good: false, aux: -1, snap: 99 }); continue; }
+      var aux = ri.quality.auxFound || 0, snap = ri.quality.snapMeanMm || 0;
+      tried.push({ i: ai, r: ri, good: aux >= 2 && snap < 0.8, aux: aux, snap: snap });
+      if(aux >= 2 && snap < 0.8) break;
+    }
+    if(!tried.length) return measure(fd);
+    tried.sort(function(a, b){ return ((b.aux >= 2) - (a.aux >= 2)) || (a.snap - b.snap); });
+    var pick = tried[0];
+    if(pick.i !== 0 && pick.r.ok){ pick.r.quality.warnings.push({ code: 'alt', text: '첫 번째로 찾은 표식 조합이 답안지와 맞지 않아 다른 조합으로 맞췄어요. 결과를 한 번 더 확인해 주세요.' }); pick.r.quality.altTried = tried.length; }
+    return pick.r;
 
     function measure(fd){
     var q = { longSide: Math.max(src.naturalWidth || src.width, src.naturalHeight || src.height), warnings: [] };
