@@ -3,6 +3,7 @@
         → 호모그래피(mm→px) → 칸마다 채움률 측정(종이 흰색·마크 검정으로 정규화) → 문항별 판정
    양식 정의는 assets/omr-forms.json (칸 중심 mm 좌표). 결과는 window.OmrEngine.analyze(img, form, opts)
    v6: form.code(코드번호 자리 1~8 → ⓪~⑨ 칸)가 있으면 결과 .code {value,digits,status} 를 더하고, quality.fitScore 로 양식 자동 판별을 돕는다
+   v7.1: 복원 쪽은 정방향·180° 둘 다 재 보고 칸 오차 작은 쪽(warnings 'flip')
    v7: opts.allow3 (스캔 PDF 전용) — 귀퉁이 표식이 3개만 온전하면(한 개가 종이 끝에서 잘리거나 없음) 평행사변형으로 네 번째를 복원한다.
        스캔은 원근 왜곡이 없어 3점이면 충분. 사진 경로(bety-omr)는 옵션을 주지 않으므로 종전과 같다. 복원하면 quality.warnings 에 code 'fid3' */
 (function(){
@@ -302,6 +303,22 @@
     var q = { longSide: Math.max(src.naturalWidth || src.width, src.naturalHeight || src.height), warnings: [] };
     var fd = findFiducials(small, { allow3: !!opts.allow3 });
     if(!fd.ok) return { ok: false, reason: fd.reason, message: fd.reason === 'fiducials_geom' ? '네 모서리 표식의 배치가 답안지 모양과 맞지 않아요. 답안지 전체가 평평하게 보이도록 다시 찍어 주세요.' : '네 모서리의 검은 표식이 모두 보이게 찍어 주세요 (' + (fd.found || 0) + '개만 보임).', quality: q, debug: fd };
+    /* v7.1: 표식을 복원한 쪽은 방향(점 없는 마크 = 오른쪽 위)을 점 하나로만 정하면 뒤집힐 수 있다
+       → 정방향과 180° 를 둘 다 측정해 칸 오차(snapMeanMm)가 뚜렷이 작은 쪽을 택한다(복원하지 않은 쪽은 종전대로 한 번) */
+    var r1 = measure(fd);
+    if(opts.allow3 && fd.from3 && r1.ok){
+      var fdF = { ok: true, TL: fd.BR, TR: fd.BL, BR: fd.TL, BL: fd.TR, cands: fd.cands, rotated: !fd.rotated, from3: fd.from3, from2: fd.from2, flipped: true };
+      var r2 = null; try { r2 = measure(fdF); } catch(e){ r2 = null; }
+      if(r2 && r2.ok && (r2.quality.snapMeanMm || 0) < (r1.quality.snapMeanMm || 0) - 0.15){
+        r2.quality.warnings.push({ code: 'flip', text: '방향을 180° 돌려 다시 맞췄어요(표식 점 판독이 흔들림). 결과를 한 번 더 확인해 주세요.' });
+        r2.quality.altSnapMm = r1.quality.snapMeanMm; return r2;
+      }
+      r1.quality.altSnapMm = r2 && r2.ok ? r2.quality.snapMeanMm : null;
+    }
+    return r1;
+
+    function measure(fd){
+    var q = { longSide: Math.max(src.naturalWidth || src.width, src.naturalHeight || src.height), warnings: [] };
     var k = full.w / small.w;                                      /* small → full 배율 */
     var F = form.fiducials, src4 = [[F.TL.cx, F.TL.cy], [F.TR.cx, F.TR.cy], [F.BR.cx, F.BR.cy], [F.BL.cx, F.BL.cy]];
     var dst4 = [fd.TL, fd.TR, fd.BR, fd.BL].map(function(c){ return [c.cx * k, c.cy * k]; });
@@ -478,6 +495,7 @@
     var counts = { ok: 0, ambiguous: 0, multi: 0, blank: 0 };
     Object.keys(answers).forEach(function(k2){ counts[answers[k2].status]++; });
     return { ok: true, H: H, Hinv: invert3(H), pxPerMm: pxPerMmX, fiducials: fd, cells: cells, answers: answers, code: code, counts: counts, quality: q, warped: warped, gray: full, black: black, white: white };
+    }   /* measure */
   }
 
   window.OmrEngine = { analyze: analyze, _internal: { toGray: toGray, findFiducials: findFiducials, homography: homography, apply: apply } };
