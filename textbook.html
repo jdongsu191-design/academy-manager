@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS 교재 아카이브 v0.3.2</title>
+<title>BMAPS 교재 아카이브 v0.3.3</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/tus-js-client@4.1.0/dist/tus.min.js"></script>
 <script src="assets/boot-retry.js?v=1"></script>
@@ -158,10 +158,11 @@ const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const BUCKET = 'textbooks';
 const COVER_BUCKET = 'textbook-covers';
+const ORDER_ONLY = false;   /* true = 교재 신청만(운영 main 1차 배포: 부원장·관리자만, 조회·등록 탭 숨김). 프리뷰는 false */
 var COVER_EXT = { png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', webp:'image/webp' };
 const { createClient } = supabase;
 const db = createClient(SUPABASE_URL, SUPABASE_KEY);
-window.TEXTBOOK_VERSION = 'v0.3.2';
+window.TEXTBOOK_VERSION = 'v0.3.3';
 document.getElementById('tb-ver').textContent = window.TEXTBOOK_VERSION;
 
 var _tb = { user:null, books:[], files:[], uses:[], dls:[], names:{}, branches:{}, tab:'browse', queue:[], running:0, edit:null };
@@ -203,19 +204,25 @@ async function tbBoot(){
     var r = await bmapsFetchUser(db, savedId, 'id,name,role,branch_id,permissions');
     if(r.unreachable){ tbBlock('서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.'); bmapsBootFail(); return; }
     if(r.error || !r.data){ tbBlock('계정을 확인할 수 없습니다.'); return; }
-    if(['teacher', 'vice_director', 'admin'].indexOf(r.data.role) < 0){ tbBlock('선생님·관리자 계정만 사용할 수 있습니다. (현재: ' + esc(r.data.role) + ')'); return; }
+    var roles = ORDER_ONLY ? ['vice_director', 'admin'] : ['teacher', 'vice_director', 'admin'];
+    if(roles.indexOf(r.data.role) < 0){ tbBlock((ORDER_ONLY ? '교재 신청은 부원장·관리자 계정만 사용할 수 있습니다.' : '선생님·관리자 계정만 사용할 수 있습니다.') + ' (현재: ' + esc(r.data.role) + ')'); return; }
     _tb.user = r.data;
+    if(ORDER_ONLY){ ['tab-browse', 'tab-mine', 'tb-sum'].forEach(function(id){ document.getElementById(id).style.display = 'none'; }); document.querySelector('.logo small').textContent = '교재 신청'; document.title = 'BMAPS 교재 신청 ' + window.TEXTBOOK_VERSION; tbTab('order'); }
     document.getElementById('tb-blocker').classList.remove('open');
     document.getElementById('tb-who').textContent = (r.data.name || '') + ' · ' + (r.data.role === 'admin' ? '관리자' : (r.data.role === 'vice_director' ? '부원장' : '선생님'));
-    if(isAdmin()) document.getElementById('tb-cleanup').style.display = '';
+    if(isAdmin() && !ORDER_ONLY) document.getElementById('tb-cleanup').style.display = '';
     await tbLoad();
-    if(location.hash === '#order' && odTabAllowed()) tbTab('order');   /* BMAPS 알림에서 열면 신청 탭으로 */
+    if((location.hash === '#order' || ORDER_ONLY) && odTabAllowed()) tbTab('order');   /* BMAPS 알림에서 열면 신청 탭으로 */
   } catch(e){ tbBlock('인증 중 오류: ' + (e.message || e)); }
 }
 function tbBlock(msg){ var m = document.getElementById('tb-bk-msg'); if(m && msg) m.innerHTML = esc(msg); document.getElementById('tb-blocker').classList.add('open'); }
 
 /* ── 불러오기 ── */
 async function tbLoad(){
+  if(ORDER_ONLY){ /* 교재 신청만: 아카이브 표는 읽지 않는다 */
+    if(!Object.keys(_tb.branches).length){ var br0 = await db.from('branches').select('id,name'); (br0.data || []).forEach(function(x){ _tb.branches[x.id] = x.name; }); }
+    await odLoad(); return;
+  }
   var b = await db.from('textbooks').select('id,owner_id,title,school_level,grade,category,description,status,cover_path,created_at,updated_at').order('created_at', { ascending:false }).range(0, 4999);
   if(b.error){ toast('교재를 불러오지 못했습니다: ' + b.error.message, true); return; }
   var f = await db.from('textbook_files').select('id,textbook_id,kind,file_name,storage_path,size_bytes,created_at,replaced_at').order('created_at').range(0, 9999);
