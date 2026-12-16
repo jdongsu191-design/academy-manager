@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS 교재 아카이브 v0.3.1</title>
+<title>BMAPS 교재 아카이브 v0.3.2</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/tus-js-client@4.1.0/dist/tus.min.js"></script>
 <script src="assets/boot-retry.js?v=1"></script>
@@ -121,7 +121,7 @@
   <!-- 교재 신청 -->
   <div class="card" id="pane-order" style="display:none">
     <div class="tools">
-      <button class="btn btn-p" onclick="odForm(null)">+ 새 신청</button>
+      <button class="btn btn-p" id="od-new-btn" onclick="odForm(null)">+ 새 신청</button>
       <select id="od-status" onchange="odFilter()"><option value="">상태 전체</option><option value="requested">신청</option><option value="accepted">접수</option><option value="shipped">발송</option><option value="received">수령 완료</option><option value="rejected">반려</option></select>
       <select id="od-branch" onchange="odFilter()" style="display:none"><option value="">분원 전체</option></select>
       <button class="btn btn-sm" id="od-recv-btn" onclick="odReceivers()" style="display:none">⚙ 접수자</button>
@@ -161,7 +161,7 @@ const COVER_BUCKET = 'textbook-covers';
 var COVER_EXT = { png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', webp:'image/webp' };
 const { createClient } = supabase;
 const db = createClient(SUPABASE_URL, SUPABASE_KEY);
-window.TEXTBOOK_VERSION = 'v0.3.1';
+window.TEXTBOOK_VERSION = 'v0.3.2';
 document.getElementById('tb-ver').textContent = window.TEXTBOOK_VERSION;
 
 var _tb = { user:null, books:[], files:[], uses:[], dls:[], names:{}, branches:{}, tab:'browse', queue:[], running:0, edit:null };
@@ -209,7 +209,7 @@ async function tbBoot(){
     document.getElementById('tb-who').textContent = (r.data.name || '') + ' · ' + (r.data.role === 'admin' ? '관리자' : (r.data.role === 'vice_director' ? '부원장' : '선생님'));
     if(isAdmin()) document.getElementById('tb-cleanup').style.display = '';
     await tbLoad();
-    if(location.hash === '#order') tbTab('order');   /* BMAPS 알림에서 열면 신청 탭으로 */
+    if(location.hash === '#order' && odTabAllowed()) tbTab('order');   /* BMAPS 알림에서 열면 신청 탭으로 */
   } catch(e){ tbBlock('인증 중 오류: ' + (e.message || e)); }
 }
 function tbBlock(msg){ var m = document.getElementById('tb-bk-msg'); if(m && msg) m.innerHTML = esc(msg); document.getElementById('tb-blocker').classList.add('open'); }
@@ -474,6 +474,8 @@ async function tbCleanup(){
 var _od = { orders:[], items:[], status:'', branch:'' };
 var OD_STATUS = { requested:['신청', '#fef3c7', '#92400e'], accepted:['접수', '#dbeafe', '#1e40af'], shipped:['발송', '#ede9fe', '#5b21b6'], received:['수령 완료', '#dcfce7', '#166534'], rejected:['반려', '#fee2e2', '#991b1b'] };
 function isReceiver(){ return isAdmin() || !!(_tb.user && _tb.user.permissions && _tb.user.permissions.textbook_receiver); }
+function odCanRequest(){ return !!_tb.user && (_tb.user.role === 'vice_director' || _tb.user.role === 'admin'); }   /* 신청서 작성·수정은 부원장·관리자만 (사용자 결정 12/16) */
+function odTabAllowed(){ return odCanRequest() || isReceiver(); }   /* 일반 선생님은 탭 자체가 안 보임 */
 function odTag(s){ var t = OD_STATUS[s] || [s, '#f3f4f6', '#374151']; return '<span class="tag" style="background:' + t[1] + ';color:' + t[2] + '">' + t[0] + '</span>'; }
 function odItems(id){ return _od.items.filter(function(i){ return i.order_id === id; }).sort(function(a, b){ return a.seq - b.seq; }); }
 function odQty(i){ return i.qty_final == null ? i.qty : i.qty_final; }
@@ -505,7 +507,10 @@ function odRender(){
   var brSel = document.getElementById('od-branch'); brSel.style.display = isReceiver() ? '' : 'none';
   if(brSel.options.length <= 1) Object.keys(_tb.branches).forEach(function(id){ var op = document.createElement('option'); op.value = id; op.textContent = _tb.branches[id]; brSel.appendChild(op); });
   document.getElementById('od-recv-btn').style.display = isAdmin() ? '' : 'none';
-  document.getElementById('od-role').textContent = isReceiver() ? (isAdmin() ? '관리자: 전 분원 신청 접수 가능' : '접수자: 전 분원 신청을 접수합니다') : '내 분원(' + esc(_tb.branches[_tb.user.branch_id] || '분원 없음') + ') 신청만 보입니다';
+  document.getElementById('od-new-btn').style.display = odCanRequest() ? '' : 'none';
+  document.getElementById('tab-order').style.display = odTabAllowed() ? '' : 'none';
+  if(!odTabAllowed() && _tb.tab === 'order') tbTab('browse');
+  document.getElementById('od-role').textContent = isReceiver() ? (isAdmin() ? '관리자: 전 분원 신청 접수 가능' : '접수자: 전 분원 신청을 접수합니다') : '내 분원(' + esc(_tb.branches[_tb.user.branch_id] || '분원 없음') + ') 신청만 보입니다 · 신청은 부원장 계정으로';
   var list = vis.filter(function(o){ return (!_od.status || o.status === _od.status) && (!_od.branch || o.branch_id === _od.branch); });
   document.getElementById('od-cnt').textContent = list.length + '건';
   var box = document.getElementById('od-list');
@@ -528,6 +533,7 @@ function odRowHtml(i){
     + '<td class="acts"><button class="btn btn-sm" title="이 행을 복사해 아래에 추가(주차 +1)" onclick="odDup(this)">⧉</button><button class="btn btn-sm btn-danger" onclick="this.closest(\'tr\').remove(); odSum()">✕</button></td></tr>';
 }
 function odForm(o){
+  if(!odCanRequest()){ toast('교재 신청은 부원장·관리자 계정만 할 수 있습니다', true); return; }
   var its = o ? odItems(o.id) : [{}];
   var canBranch = isReceiver();
   var html = '<h3>📦 ' + (o ? '신청서 수정' : '새 교재 신청') + ' <button class="btn btn-sm x" onclick="tbModalClose()">닫기</button></h3>'
@@ -555,6 +561,7 @@ function odSum(){
   var s = document.getElementById('od-sum'); if(s) s.textContent = sum;
 }
 async function odSubmit(id){
+  if(!odCanRequest()){ toast('교재 신청은 부원장·관리자 계정만 할 수 있습니다', true); return; }
   var rows = [], bad = null;
   document.querySelectorAll('#od-rows tr').forEach(function(tr, k){
     var v = {}; tr.querySelectorAll('.od-in').forEach(function(x){ v[x.dataset.f] = x.value.trim(); });
@@ -600,7 +607,7 @@ function odOpen(id){
     + '<div class="form" style="grid-template-columns:repeat(4,1fr);margin-top:12px"><div><label>접수</label><div>' + who(o.accepted_by, o.accepted_at) + '</div></div><div><label>발송</label><div>' + (o.shipped_at ? '<span class="muted">' + fmtDT(o.shipped_at) + '</span>' : '<span class="muted">-</span>') + '</div></div>'
     + '<div><label>수령 확인</label><div>' + who(o.received_by, o.received_at) + (o.received_note ? '<div class="muted">' + esc(o.received_note) + '</div>' : '') + '</div></div><div><label>반려 사유</label><div>' + (o.reject_reason ? esc(o.reject_reason) : '<span class="muted">-</span>') + '</div></div></div>';
   var acts = [];
-  if(o.status === 'requested' && (mine || isAdmin())) acts.push('<button class="btn btn-sm" onclick="odForm(odGet(\'' + id + '\'))">✏️ 수정</button>');
+  if(o.status === 'requested' && (mine || isAdmin()) && odCanRequest()) acts.push('<button class="btn btn-sm" onclick="odForm(odGet(\'' + id + '\'))">✏️ 수정</button>');
   if(odCanDelete(o)) acts.push('<button class="btn btn-sm btn-danger" onclick="odCancel(\'' + id + '\')">🗑 삭제</button>');
   if(recv && o.status === 'requested') acts.push('<button class="btn btn-sm btn-p" onclick="odSetStatus(\'' + id + '\', \'accepted\')">✅ 접수</button>');
   if(recv && o.status === 'accepted') acts.push('<button class="btn btn-sm btn-p" onclick="odSetStatus(\'' + id + '\', \'shipped\')">🚚 발송</button>');
