@@ -3,6 +3,10 @@
 // POST /api/textbook { action:'delete', uid, fileId }      → { ok, existed }        (교재 주인·관리자: 파일만 지움. 표는 브라우저가 처리 — 교체 앞단에도 씀)
 // POST /api/textbook { action:'delete_textbook', uid, textbookId } → { ok, files }  (교재 주인·관리자: 신청 기록이 없을 때만. 파일 전부 + 표 행 삭제)
 // POST /api/textbook { action:'cleanup', uid }             → { ok, total, removed } (관리자: 표에 없는 파일 삭제)
+// 교재 신청서 첨부(비공개 버킷 textbook-orders, 표 textbook_order_files) — 2026-12-16
+// POST { action:'order_sign', uid, fileId }        → { ok, url, fileName }  (접수자·관리자·신청 분원(신청자 또는 같은 분원))
+// POST { action:'order_file_delete', uid, fileId } → { ok }                 (관리자 언제나 · 신청자는 신청 상태에서만)
+// POST { action:'order_delete', uid, orderId }     → { ok, files }          (화면 odCanDelete 와 같은 규칙, 첨부 파일까지 삭제)
 // POST /api/textbook { action:'delete_cover', uid, textbookId, path? } → { ok } (교재 주인·관리자: path 가 있으면 그 옛 표지 파일만(교체 뒤 정리), 없으면 현재 표지 파일 삭제 + cover_path null)
 // 환경변수 SUPABASE_SERVICE_KEY (api/lecture-video.js 와 같은 키)
 export const config = { maxDuration: 15 };
@@ -10,6 +14,7 @@ export const config = { maxDuration: 15 };
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const BUCKET = 'textbooks';
 const COVER_BUCKET = 'textbook-covers';   // 공개 버킷(표지 이미지, 교재당 1장)
+const ORD_BUCKET = 'textbook-orders';     // 비공개 버킷(신청서 첨부: 교재·표지 hwp/pdf)
 const SIGN_SECONDS = 600;
 const UUID_RE = /^[0-9a-f-]{36}$/;
 const STAFF = ['teacher', 'vice_director', 'admin'];
@@ -50,7 +55,7 @@ export default async function handler(req, res){
   const uid = String(body.uid || '');
   if(!UUID_RE.test(uid)){ res.status(400).json({ ok:false, error:'uid' }); return; }
   try {
-    const users = await sb(key, '/rest/v1/users?id=eq.' + uid + '&select=id,role,status,deleted_at,branch_id');
+    const users = await sb(key, '/rest/v1/users?id=eq.' + uid + '&select=id,role,status,deleted_at,branch_id,permissions');
     const user = users && users[0];
     if(!user || user.deleted_at || (user.status && !['active', 'approved'].includes(user.status))){ res.status(403).json({ ok:false, error:'계정 없음' }); return; }
     if(!STAFF.includes(user.role)){ res.status(403).json({ ok:false, error:'선생님·관리자만 사용할 수 있습니다' }); return; }
@@ -99,6 +104,42 @@ export default async function handler(req, res){
       if(tb.cover_path){ try { await sb(key, '/storage/v1/object/' + COVER_BUCKET + '/' + tb.cover_path, { method:'DELETE' }); } catch(e){ if(!/not found|404/i.test(e.message)) throw e; } }
       await sb(key, '/rest/v1/textbooks?id=eq.' + tid, { method:'PATCH', body:{ cover_path: null, updated_at: new Date().toISOString() }, headers:{ Prefer:'return=minimal' } });
       res.status(200).json({ ok:true }); return;
+    }
+
+    /* ── 교재 신청서 첨부 ── */
+    const isReceiver = isAdmin || !!(user.permissions && user.permissions.textbook_receiver);
+    const orderMine = (o) => o.requested_by === uid || (o.branch_id && o.branch_id === user.branch_id);
+    if(body.action === 'order_sign' || body.action === 'order_file_delete'){
+      const ofid = String(body.fileId || '');
+      if(!UUID_RE.test(ofid)){ res.status(400).json({ ok:false, error:'fileId' }); return; }
+      const of = (await sb(key, '/rest/v1/textbook_order_files?id=eq.' + ofid + '&select=id,order_id,storage_path,file_name'))[0];
+      if(!of){ res.status(404).json({ ok:false, error:'첨부 없음(표)' }); return; }
+      const od = (await sb(key, '/rest/v1/textbook_orders?id=eq.' + of.order_id + '&select=id,requested_by,branch_id,status'))[0];
+      if(!od){ res.status(404).json({ ok:false, error:'신청서 없음' }); return; }
+      if(body.action === 'order_sign'){
+        if(!(isReceiver || orderMine(od))){ res.status(403).json({ ok:false, error:'접수자·관리자·신청 분원만 내려받을 수 있습니다' }); return; }
+        let signed;
+        try { signed = await sb(key, '/storage/v1/object/sign/' + ORD_BUCKET + '/' + of.storage_path, { method:'POST', body:{ expiresIn: SIGN_SECONDS } }); }
+        catch(e){ res.status(404).json({ ok:false, error:'파일 없음', detail:e.message }); return; }
+        res.status(200).json({ ok:true, fileName: of.file_name, url: SUPABASE_URL + '/storage/v1' + signed.signedURL + '&download=' + encodeURIComponent(of.file_name) });
+        return;
+      }
+      if(!(isAdmin || (od.requested_by === uid && od.status === 'requested'))){ res.status(403).json({ ok:false, error:'신청자가 신청 상태에서만 지울 수 있습니다' }); return; }
+      try { await sb(key, '/storage/v1/object/' + ORD_BUCKET + '/' + of.storage_path, { method:'DELETE' }); } catch(e){ if(!/not found|404/i.test(e.message)) throw e; }
+      await sb(key, '/rest/v1/textbook_order_files?id=eq.' + ofid, { method:'DELETE' });
+      res.status(200).json({ ok:true }); return;
+    }
+    if(body.action === 'order_delete'){
+      const oid = String(body.orderId || '');
+      if(!UUID_RE.test(oid)){ res.status(400).json({ ok:false, error:'orderId' }); return; }
+      const od = (await sb(key, '/rest/v1/textbook_orders?id=eq.' + oid + '&select=id,requested_by,branch_id,status'))[0];
+      if(!od){ res.status(404).json({ ok:false, error:'신청서 없음' }); return; }
+      const can = isAdmin || (orderMine(od) && (od.status === 'requested' || od.status === 'rejected')) || (isReceiver && (od.status === 'rejected' || od.status === 'received'));
+      if(!can){ res.status(403).json({ ok:false, error:'지울 수 없는 상태입니다' }); return; }
+      const ofs = await sb(key, '/rest/v1/textbook_order_files?order_id=eq.' + oid + '&select=storage_path');
+      if(ofs && ofs.length) await sb(key, '/storage/v1/object/' + ORD_BUCKET, { method:'DELETE', body:{ prefixes: ofs.map(f => f.storage_path) } });
+      await sb(key, '/rest/v1/textbook_orders?id=eq.' + oid, { method:'DELETE' });   // items·files 행은 cascade
+      res.status(200).json({ ok:true, files:(ofs || []).length }); return;
     }
 
     /* sign · delete: 파일 id → 표에서 경로·교재를 읽는다 */
