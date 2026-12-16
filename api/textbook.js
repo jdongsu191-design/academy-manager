@@ -3,11 +3,13 @@
 // POST /api/textbook { action:'delete', uid, fileId }      → { ok, existed }        (교재 주인·관리자: 파일만 지움. 표는 브라우저가 처리 — 교체 앞단에도 씀)
 // POST /api/textbook { action:'delete_textbook', uid, textbookId } → { ok, files }  (교재 주인·관리자: 신청 기록이 없을 때만. 파일 전부 + 표 행 삭제)
 // POST /api/textbook { action:'cleanup', uid }             → { ok, total, removed } (관리자: 표에 없는 파일 삭제)
+// POST /api/textbook { action:'delete_cover', uid, textbookId, path? } → { ok } (교재 주인·관리자: path 가 있으면 그 옛 표지 파일만(교체 뒤 정리), 없으면 현재 표지 파일 삭제 + cover_path null)
 // 환경변수 SUPABASE_SERVICE_KEY (api/lecture-video.js 와 같은 키)
 export const config = { maxDuration: 15 };
 
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const BUCKET = 'textbooks';
+const COVER_BUCKET = 'textbook-covers';   // 공개 버킷(표지 이미지, 교재당 1장)
 const SIGN_SECONDS = 600;
 const UUID_RE = /^[0-9a-f-]{36}$/;
 const STAFF = ['teacher', 'vice_director', 'admin'];
@@ -68,16 +70,35 @@ export default async function handler(req, res){
     if(body.action === 'delete_textbook'){
       const tid = String(body.textbookId || '');
       if(!UUID_RE.test(tid)){ res.status(400).json({ ok:false, error:'textbookId' }); return; }
-      const tb = (await sb(key, '/rest/v1/textbooks?id=eq.' + tid + '&select=id,owner_id'))[0];
+      const tb = (await sb(key, '/rest/v1/textbooks?id=eq.' + tid + '&select=id,owner_id,cover_path'))[0];
       if(!tb){ res.status(404).json({ ok:false, error:'교재 없음' }); return; }
       if(!isAdmin && tb.owner_id !== uid){ res.status(403).json({ ok:false, error:'본인 교재만 지울 수 있습니다' }); return; }
       const uses = await sb(key, '/rest/v1/textbook_uses?textbook_id=eq.' + tid + '&select=user_id&limit=1');
       if(uses && uses.length){ res.status(409).json({ ok:false, error:'사용 신청 기록이 있는 교재는 지울 수 없습니다. 숨김으로 바꿔 주세요.' }); return; }
       const files = await sb(key, '/rest/v1/textbook_files?textbook_id=eq.' + tid + '&select=storage_path');
       await removeObjects(key, (files || []).map(f => f.storage_path));
+      if(tb.cover_path){ try { await sb(key, '/storage/v1/object/' + COVER_BUCKET + '/' + tb.cover_path, { method:'DELETE' }); } catch(e){ /* 표지가 이미 없어도 교재 삭제는 진행 */ } }
       await sb(key, '/rest/v1/textbooks?id=eq.' + tid, { method:'DELETE' });   // files 행은 cascade
       res.status(200).json({ ok:true, files:(files || []).length });
       return;
+    }
+
+    if(body.action === 'delete_cover'){
+      const tid = String(body.textbookId || '');
+      if(!UUID_RE.test(tid)){ res.status(400).json({ ok:false, error:'textbookId' }); return; }
+      const tb = (await sb(key, '/rest/v1/textbooks?id=eq.' + tid + '&select=id,owner_id,cover_path'))[0];
+      if(!tb){ res.status(404).json({ ok:false, error:'교재 없음' }); return; }
+      if(!isAdmin && tb.owner_id !== uid){ res.status(403).json({ ok:false, error:'본인 교재만 가능합니다' }); return; }
+      const old = body.path ? String(body.path) : '';
+      if(old){   /* 교체 뒤 옛 파일 정리 — 그 교재 폴더 안 파일만, 현재 표지는 건드리지 않는다 */
+        if(old.indexOf(tid + '/') !== 0 || old.indexOf('..') >= 0){ res.status(400).json({ ok:false, error:'path' }); return; }
+        if(old === tb.cover_path){ res.status(409).json({ ok:false, error:'현재 표지입니다' }); return; }
+        try { await sb(key, '/storage/v1/object/' + COVER_BUCKET + '/' + old, { method:'DELETE' }); } catch(e){ if(!/not found|404/i.test(e.message)) throw e; }
+        res.status(200).json({ ok:true }); return;
+      }
+      if(tb.cover_path){ try { await sb(key, '/storage/v1/object/' + COVER_BUCKET + '/' + tb.cover_path, { method:'DELETE' }); } catch(e){ if(!/not found|404/i.test(e.message)) throw e; } }
+      await sb(key, '/rest/v1/textbooks?id=eq.' + tid, { method:'PATCH', body:{ cover_path: null, updated_at: new Date().toISOString() }, headers:{ Prefer:'return=minimal' } });
+      res.status(200).json({ ok:true }); return;
     }
 
     /* sign · delete: 파일 id → 표에서 경로·교재를 읽는다 */

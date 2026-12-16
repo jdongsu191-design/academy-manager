@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS 교재 아카이브 v0.1</title>
+<title>BMAPS 교재 아카이브 v0.2</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/tus-js-client@4.1.0/dist/tus.min.js"></script>
 <script src="assets/boot-retry.js?v=1"></script>
@@ -48,6 +48,10 @@
   .tag{display:inline-block; font-size:10px; padding:1px 6px; border-radius:999px; background:#eef2ff; color:#3730a3; margin-right:3px; white-space:nowrap;}
   .tag.mid{background:#ecfdf5; color:#065f46;} .tag.hid{background:#f3f4f6; color:#6b7280;} .tag.mine{background:#fef3c7; color:#92400e;}
   .files{font-size:12px; color:var(--sub);} .files div{padding:2px 0;}
+  .cv{width:44px; height:60px; border-radius:4px; border:1px solid var(--line); object-fit:cover; background:#f3f4f6; flex:none;}
+  .cv-none{width:44px; height:60px; border-radius:4px; border:1px dashed #d1d5db; background:#fafbfc; display:flex; align-items:center; justify-content:center; font-size:18px; flex:none;}
+  .tcell{display:flex; gap:10px; align-items:center;} .tcell>div{min-width:0;}
+  .cvbox{display:flex; gap:12px; align-items:flex-start; margin-bottom:10px;} .cvbox .cv, .cvbox .cv-none{width:90px; height:120px; font-size:30px;}
   .cnt{font-weight:700; cursor:pointer; color:var(--brand-deep);} .cnt:hover{text-decoration:underline;}
   .drop{border:2px dashed #cbd5e1; border-radius:10px; padding:14px; text-align:center; color:var(--sub); font-size:13px; background:#fafbfc; margin:10px 0;}
   .drop.on{border-color:var(--brand); background:var(--brand-soft); color:var(--brand-deep);} .drop b{color:var(--brand);}
@@ -128,14 +132,16 @@
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const BUCKET = 'textbooks';
+const COVER_BUCKET = 'textbook-covers';
+var COVER_EXT = { png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', webp:'image/webp' };
 const { createClient } = supabase;
 const db = createClient(SUPABASE_URL, SUPABASE_KEY);
-window.TEXTBOOK_VERSION = 'v0.1';
+window.TEXTBOOK_VERSION = 'v0.2';
 document.getElementById('tb-ver').textContent = window.TEXTBOOK_VERSION;
 
 var _tb = { user:null, books:[], files:[], uses:[], dls:[], names:{}, branches:{}, tab:'browse', queue:[], running:0, edit:null };
 var EXT_OK = { hwp:1, hwpx:1, pdf:1, doc:1, docx:1, xls:1, xlsx:1, ppt:1, pptx:1, zip:1, png:1, jpg:1, jpeg:1, txt:1 };
-var KINDS = ['교재', '해설', '원본', '기타'];
+var KINDS = ['교재', '해설', '원본', '표지', '기타'];
 
 function esc(v){ return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function fmtSize(b){ if(!b && b !== 0) return ''; if(b >= 1048576) return (b / 1048576).toFixed(1) + ' MB'; return Math.max(1, Math.round(b / 1024)) + ' KB'; }
@@ -158,6 +164,8 @@ async function api(payload){
 function isAdmin(){ return _tb.user && _tb.user.role === 'admin'; }
 function isMine(b){ return b.owner_id === _tb.user.id; }
 function filesOf(id){ return _tb.files.filter(function(f){ return f.textbook_id === id; }); }
+function coverUrl(b){ return b && b.cover_path ? SUPABASE_URL + '/storage/v1/object/public/' + COVER_BUCKET + '/' + b.cover_path : ''; }
+function coverThumb(b){ var u = coverUrl(b); return u ? '<img class="cv" src="' + esc(u) + '" alt="표지" loading="lazy">' : '<div class="cv-none" title="표지 없음">📕</div>'; }
 function usesOf(id){ return _tb.uses.filter(function(u){ return u.textbook_id === id; }); }
 function dlsOf(id){ return _tb.dls.filter(function(d){ return d.textbook_id === id; }); }
 function myUse(id){ return _tb.uses.some(function(u){ return u.textbook_id === id && u.user_id === _tb.user.id; }); }
@@ -182,7 +190,7 @@ function tbBlock(msg){ var m = document.getElementById('tb-bk-msg'); if(m && msg
 
 /* ── 불러오기 ── */
 async function tbLoad(){
-  var b = await db.from('textbooks').select('id,owner_id,title,school_level,grade,category,description,status,created_at,updated_at').order('created_at', { ascending:false }).range(0, 4999);
+  var b = await db.from('textbooks').select('id,owner_id,title,school_level,grade,category,description,status,cover_path,created_at,updated_at').order('created_at', { ascending:false }).range(0, 4999);
   if(b.error){ toast('교재를 불러오지 못했습니다: ' + b.error.message, true); return; }
   var f = await db.from('textbook_files').select('id,textbook_id,kind,file_name,storage_path,size_bytes,created_at,replaced_at').order('created_at').range(0, 9999);
   var u = await db.from('textbook_uses').select('textbook_id,user_id,branch_id,created_at').range(0, 49999);
@@ -218,8 +226,8 @@ function brRender(){
   if(!list.length){ box.innerHTML = '<div class="empty">조건에 맞는 교재가 없습니다</div>'; return; }
   box.innerHTML = '<table><thead><tr><th style="width:34%">교재</th><th>등록자</th><th>파일</th><th>신청</th><th style="text-align:right">사용</th></tr></thead><tbody>' + list.map(function(b){
     var fs = filesOf(b.id), used = myUse(b.id), mine = isMine(b), can = used || mine || isAdmin();
-    return '<tr><td><div style="font-weight:700">' + (mine ? '<span class="tag mine">내 교재</span>' : '') + (b.status !== 'active' ? '<span class="tag hid">숨김</span>' : '') + esc(b.title) + '</div>'
-      + '<div class="muted">' + levelTag(b.school_level) + (b.grade ? '<span class="tag">' + esc(b.grade) + '</span>' : '') + (b.category ? esc(b.category) : '') + (b.description ? ' · ' + esc(b.description) : '') + '</div></td>'
+    return '<tr><td><div class="tcell">' + coverThumb(b) + '<div><div style="font-weight:700">' + (mine ? '<span class="tag mine">내 교재</span>' : '') + (b.status !== 'active' ? '<span class="tag hid">숨김</span>' : '') + esc(b.title) + '</div>'
+      + '<div class="muted">' + levelTag(b.school_level) + (b.grade ? '<span class="tag">' + esc(b.grade) + '</span>' : '') + (b.category ? esc(b.category) : '') + (b.description ? ' · ' + esc(b.description) : '') + '</div></div></div></td>'
       + '<td>' + esc(nameOf(b.owner_id)) + '<div class="muted">' + esc(branchOf(_tb.names[b.owner_id])) + ' · ' + fmtDate(b.created_at) + '</div></td>'
       + '<td class="files">' + (fs.length ? fs.map(function(f){ return '<div><span class="tag">' + esc(f.kind) + '</span>' + esc(f.file_name) + ' <span class="muted">' + fmtSize(f.size_bytes) + '</span>'
           + (can ? ' <button class="btn btn-sm" onclick="tbDownload(\'' + f.id + '\')">⬇</button>' : '') + '</div>'; }).join('') : '<span class="muted">파일 없음</span>') + '</td>'
@@ -259,7 +267,7 @@ function myRender(){
   if(!list.length){ box.innerHTML = '<div class="empty">등록한 교재가 없습니다</div>'; return; }
   box.innerHTML = '<table><thead><tr><th style="width:32%">교재</th>' + (isAdmin() ? '<th>등록자</th>' : '') + '<th>파일</th><th>신청</th><th>다운로드</th><th>상태</th><th style="text-align:right">작업</th></tr></thead><tbody>' + list.map(function(b){
     var fs = filesOf(b.id), us = usesOf(b.id), ds = dlsOf(b.id);
-    return '<tr><td><div style="font-weight:700">' + esc(b.title) + '</div><div class="muted">' + levelTag(b.school_level) + (b.grade ? '<span class="tag">' + esc(b.grade) + '</span>' : '') + esc(b.category || '') + ' · ' + fmtDate(b.created_at) + '</div></td>'
+    return '<tr><td><div class="tcell">' + coverThumb(b) + '<div><div style="font-weight:700">' + esc(b.title) + '</div><div class="muted">' + levelTag(b.school_level) + (b.grade ? '<span class="tag">' + esc(b.grade) + '</span>' : '') + esc(b.category || '') + ' · ' + fmtDate(b.created_at) + '</div></div></div></td>'
       + (isAdmin() ? '<td>' + esc(nameOf(b.owner_id)) + '</td>' : '')
       + '<td class="muted">' + fs.length + '개 · ' + fmtSize(fs.reduce(function(a, f){ return a + (f.size_bytes || 0); }, 0)) + '</td>'
       + '<td><span class="cnt" onclick="tbStats(\'' + b.id + '\')">' + us.length + '명</span></td><td><span class="cnt" onclick="tbStats(\'' + b.id + '\')">' + ds.length + '건</span></td>'
@@ -298,6 +306,10 @@ function edRender(){
   var b = _tb.books.find(function(x){ return x.id === _tb.edit; }); if(!b){ tbModalClose(); return; }
   var fs = filesOf(b.id), q = _tb.queue.filter(function(i){ return i.tbId === b.id; });
   var html = '<h3>✏️ 교재 편집 <button class="btn btn-sm x" onclick="tbModalClose()">닫기</button></h3>'
+    + '<div class="cvbox">' + coverThumb(b) + '<div><label style="display:block;font-size:11px;font-weight:700;color:var(--sub);margin-bottom:4px">표지 이미지 <span class="muted" style="font-weight:500">(png·jpg·webp, 5MB, 교재당 1장 — 목록에 작게 표시)</span></label>'
+    + '<button class="btn btn-sm" onclick="document.getElementById(\'ed-cover\').click()">' + (b.cover_path ? '🖼 표지 교체' : '🖼 표지 올리기') + '</button>' + (b.cover_path ? ' <button class="btn btn-sm btn-danger" onclick="coverDelete()">표지 삭제</button>' : '')
+    + '<input type="file" id="ed-cover" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="coverUpload(this.files[0]); this.value=\'\'">'
+    + '<div class="muted" style="margin-top:6px">인쇄용 표지 파일(hwp·pdf)은 아래 파일 목록에 종류 <b>표지</b>로 올리세요.</div></div></div>'
     + '<div class="form"><div><label>제목</label><input type="text" id="ed-title" maxlength="120" value="' + esc(b.title) + '"></div>'
     + '<div><label>과정</label><select id="ed-level">' + ['high', 'middle', 'both'].map(function(l){ return '<option value="' + l + '"' + (b.school_level === l ? ' selected' : '') + '>' + levelLabel(l) + '</option>'; }).join('') + '</select></div>'
     + '<div><label>학년</label><input type="text" id="ed-grade" value="' + esc(b.grade || '') + '"></div><div><label>분류</label><input type="text" id="ed-cat" value="' + esc(b.category || '') + '"></div>'
@@ -308,7 +320,7 @@ function edRender(){
         return '<tr><td><select onchange="edKind(\'' + f.id + '\', this.value)" style="padding:3px 6px;border:1px solid var(--line);border-radius:6px">' + KINDS.map(function(k){ return '<option' + (f.kind === k ? ' selected' : '') + '>' + k + '</option>'; }).join('') + '</select></td>'
           + '<td>' + esc(f.file_name) + '</td><td class="muted">' + fmtSize(f.size_bytes) + '</td><td class="muted">' + fmtDate(f.created_at) + (f.replaced_at ? ' <span title="교체됨">↻' + fmtDate(f.replaced_at) + '</span>' : '') + '</td>'
           + '<td class="acts"><button class="btn btn-sm" onclick="tbDownload(\'' + f.id + '\')">⬇</button><button class="btn btn-sm" onclick="edReplace(\'' + f.id + '\')">교체</button><button class="btn btn-sm btn-danger" onclick="edDeleteFile(\'' + f.id + '\')">삭제</button></td></tr>'; }).join('') + '</tbody></table>' : '<p class="muted">아직 파일이 없습니다. 파일이 없으면 다른 선생님이 내려받을 게 없습니다.</p>')
-    + '<div class="drop" id="ed-drop" onclick="document.getElementById(\'ed-file\').click()">파일을 끌어다 놓거나 <b>클릭해서 고르기</b> (여러 개 가능)<br><span class="muted">종류: <select id="ed-kind" onclick="event.stopPropagation()" style="padding:2px 6px">' + KINDS.map(function(k){ return '<option>' + k + '</option>'; }).join('') + '</select> · 끊겨도 같은 파일을 다시 올리면 이어서 올라갑니다</span>'
+    + '<div class="drop" id="ed-drop" onclick="document.getElementById(\'ed-file\').click()">파일을 끌어다 놓거나 <b>클릭해서 고르기</b> (여러 개 가능)<br><span class="muted">종류: <select id="ed-kind" onclick="event.stopPropagation()" style="padding:2px 6px">' + KINDS.map(function(k){ return '<option>' + k + '</option>'; }).join('') + '<option value="__cover">표지(이미지)</option></select> · 끊겨도 같은 파일을 다시 올리면 이어서 올라갑니다</span>'
     + '<input type="file" id="ed-file" multiple style="display:none" onchange="upPick(this.files); this.value=\'\'"></div>'
     + '<div class="queue">' + q.map(function(i){ return '<div class="row"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (i.replace ? '<span class="tag">교체</span>' : '') + esc(i.name) + '</span><span class="muted">' + fmtSize(i.size) + '</span><span class="muted">' + i.pct + '%</span><span class="bar"><i style="width:' + i.pct + '%' + (i.err ? ';background:var(--red)' : (i.done ? ';background:var(--green)' : '')) + '"></i></span><span style="font-size:11px;color:' + (i.err ? 'var(--red)' : (i.done ? 'var(--green)' : 'var(--sub)')) + '" title="' + esc(i.err || '') + '">' + esc(i.err ? '실패' : i.status) + (i.err ? ' <a href="#" onclick="upRetry(' + _tb.queue.indexOf(i) + ');return false">다시</a>' : '') + '</span></div>'; }).join('') + '</div>';
   tbModal(html);
@@ -348,7 +360,29 @@ function edReplace(fileId){
 /* ── 올리기 (tus) ── */
 function extOf(name){ var m = /\.([A-Za-z0-9]+)$/.exec(name || ''); return m ? m[1].toLowerCase() : ''; }
 function mimeOf(ext){ return ext === 'pdf' ? 'application/pdf' : (ext === 'png' ? 'image/png' : (ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : (ext === 'zip' ? 'application/zip' : 'application/octet-stream'))); }
-function upPick(files){ var kind = (document.getElementById('ed-kind') || {}).value || '교재'; Array.prototype.forEach.call(files || [], function(f){ upEnqueue(f, { tbId: _tb.edit, kind: kind }); }); }
+function upPick(files){ var kind = (document.getElementById('ed-kind') || {}).value || '교재';
+  if(kind === '__cover'){ var arr = Array.prototype.slice.call(files || []); if(arr.length > 1) toast('표지는 1장만 — 첫 파일만 올립니다'); coverUpload(arr[0]); return; }
+  Array.prototype.forEach.call(files || [], function(f){ upEnqueue(f, { tbId: _tb.edit, kind: kind }); }); }
+/* ── 표지 이미지 (공개 버킷, 교재당 1장) ── */
+async function coverUpload(file){
+  var b = _tb.books.find(function(x){ return x.id === _tb.edit; }); if(!b || !file) return;
+  var ext = extOf(file.name); if(!COVER_EXT[ext]){ toast(file.name + ': 표지는 png·jpg·webp 이미지만 됩니다', true); return; }
+  if(file.size > 5242880){ toast(file.name + ': 표지는 5MB 까지입니다', true); return; }
+  var old = b.cover_path || null, path = b.id + '/cover-' + Date.now().toString(36) + '.' + ext;
+  toast('표지 올리는 중…');
+  var up = await db.storage.from(COVER_BUCKET).upload(path, file, { contentType: COVER_EXT[ext], cacheControl: '3600', upsert: false });
+  if(up.error){ toast('표지를 올리지 못했습니다: ' + up.error.message, true); return; }
+  var r = await db.from('textbooks').update({ cover_path: path, updated_at: new Date().toISOString() }).eq('id', b.id);
+  if(r.error){ toast('표지는 올랐지만 기록을 못 했습니다: ' + r.error.message, true); return; }
+  if(old){ try { await api({ action:'delete_cover', textbookId: b.id, path: old }); } catch(e){ console.warn('옛 표지 삭제 실패', e); } }
+  await tbLoad(); toast('표지를 ' + (old ? '교체했습니다' : '올렸습니다'));
+}
+async function coverDelete(){
+  var b = _tb.books.find(function(x){ return x.id === _tb.edit; }); if(!b || !b.cover_path) return;
+  if(!confirm('표지 이미지를 지울까요?')) return;
+  try { await api({ action:'delete_cover', textbookId: b.id }); await tbLoad(); toast('표지를 지웠습니다'); }
+  catch(e){ toast('지우지 못했습니다: ' + (e.message || e), true); }
+}
 function upEnqueue(file, opt){
   var ext = extOf(file.name);
   if(!EXT_OK[ext]){ toast(file.name + ': 올릴 수 없는 형식입니다 (' + (ext || '확장자 없음') + ')', true); return; }
