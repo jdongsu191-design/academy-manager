@@ -5742,6 +5742,8 @@ async function showApp() {
   if (typeof calAlarmCheck === 'function') { setTimeout(calAlarmCheck, 1200); if (!window._calAlarmTimer) window._calAlarmTimer = setInterval(calAlarmCheck, 30 * 60 * 1000); }
   // N제 문항 오류 제보가 새로 들어오면 관리자에게 한 번 알려 준다
   if (typeof admNrAlertStart === 'function') admNrAlertStart();
+  // 교재 신청 접수자에게 새 신청 알림 (2026-12-16)
+  if (typeof tbOrderAlertStart === 'function') tbOrderAlertStart();
   // 알림 Realtime 구독 시작 (마스터 제외 전체)
   if (typeof initNotifyRealtime === 'function') initNotifyRealtime();
   // 로그인 중 받지 못한 알림 확인 (500ms 지연 — 화면 안정 후)
@@ -7967,6 +7969,37 @@ function admNrAlertStart(){
   if(!(currentUser && currentUser.role === 'admin')) return;
   setTimeout(admNrAlertCheck, 2500);
   if(!window._admNrAlertTimer) window._admNrAlertTimer = setInterval(admNrAlertCheck, 3 * 60 * 1000);
+}
+/* 교재 신청 알림 (2026-12-16) — 접수자(users.permissions.textbook_receiver)에게 새 신청(status requested)이 들어오면 팝업. 본 시각은 localStorage 에 두어 같은 건은 한 번만 */
+async function tbOrderAlertCheck(){
+  if(!currentUser || document.hidden || window._tbOrderAlertBusy) return;
+  if(['teacher', 'vice_director', 'admin'].indexOf(currentUser.role) < 0) return;
+  window._tbOrderAlertBusy = true;
+  try {
+    if(currentUser.permissions === undefined){ var pr = await db.from('users').select('permissions').eq('id', currentUser.id).maybeSingle(); currentUser.permissions = (pr.data && pr.data.permissions) || {}; }
+    if(!(currentUser.permissions && currentUser.permissions.textbook_receiver)) return;
+    var key = 'tb_order_seen_' + currentUser.id, since = null; try { since = localStorage.getItem(key) || null; } catch(e){}
+    var q = db.from('textbook_orders').select('id,branch_id,requested_by,wanted_date,memo,created_at,textbook_order_items(qty)', { count:'exact' }).eq('status', 'requested').order('created_at', { ascending:false }).limit(8);
+    if(since) q = q.gt('created_at', since);
+    var r = await q; if(r.error || !r.data || !r.data.length) return;
+    var rows = r.data, total = r.count || rows.length;
+    try { localStorage.setItem(key, rows[0].created_at); } catch(e){}
+    var ids = rows.map(function(x){ return x.requested_by; }).filter(function(v, i, a){ return v && a.indexOf(v) === i; });
+    var names = {}; var ur = await db.from('users').select('id,name').in('id', ids); (ur.data || []).forEach(function(u){ names[u.id] = u.name; });
+    var brs = (typeof _allBranches !== 'undefined' && _allBranches && _allBranches.length) ? _allBranches : ((await db.from('branches').select('id,name')).data || []);
+    var bname = function(id){ var b = brs.find(function(x){ return x.id === id; }); return b ? b.name : '-'; };
+    najeNoticePopup({ title: '📦 교재 신청 ' + total + '건', sub: since ? '새 교재 신청이 들어왔습니다. 접수해 주세요.' : '접수하지 않은 교재 신청이 있습니다.',
+      lines: rows.map(function(x){ var qty = (x.textbook_order_items || []).reduce(function(a, i){ return a + (i.qty || 0); }, 0);
+        return [bname(x.branch_id) + ' · ' + (names[x.requested_by] || ''), (x.wanted_date ? '희망 ' + x.wanted_date + ' · ' : '') + qty + '부' + (x.memo ? ' · ' + x.memo : '')]; }),
+      more: Math.max(0, total - rows.length), goLabel: '신청 보러 가기',
+      onGo: function(){ window.open('/textbook.html#order', '_blank'); } });
+  } catch(e){ console.warn('[tbOrderAlert]', e); }
+  finally { window._tbOrderAlertBusy = false; }
+}
+function tbOrderAlertStart(){
+  if(!currentUser || ['teacher', 'vice_director', 'admin'].indexOf(currentUser.role) < 0) return;
+  setTimeout(tbOrderAlertCheck, 3500);
+  if(!window._tbOrderAlertTimer) window._tbOrderAlertTimer = setInterval(tbOrderAlertCheck, 3 * 60 * 1000);
 }
 
 /* ============================================================
