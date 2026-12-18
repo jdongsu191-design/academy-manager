@@ -26304,6 +26304,15 @@ async function ndLoad(){
       lateRows = lr.data || [];
     }
     var rows = (due.data || []).concat(lateRows);
+    // 3) 같은 주(일요일~기준일 전날)에 기한인 과제가 있는 학생 — 이 날 과제도 제출도 없어도 한 주 결과는 보이게(weekOnly 줄)
+    try {
+      var pD = D.split('-'), dD = new Date(+pD[0], +pD[1] - 1, +pD[2]), wStart = ndAddDays(D, -dD.getDay());
+      if(wStart < D){
+        var wo = await db.from('naje_daily').select('id,student_id,set_id,day_no,due_date,items,template_code,report_sent_at,report_sent_by').gte('due_date', wStart).lt('due_date', D);
+        var have = {}; rows.forEach(function(r){ have[r.student_id + '|' + r.set_id] = 1; });
+        (wo.data || []).forEach(function(d){ if(!have[d.student_id + '|' + d.set_id]){ d._weekOnly = true; rows.push(d); } });
+      }
+    } catch(e){ console.error('[ndLoad weekOnly]', e); }
     if(_nd.loadKey !== key) return;
     if(!rows.length){ _nd.rows = []; ndRender(); return; }
     var sids = Array.from(new Set(rows.map(function(r){ return r.student_id; })));
@@ -26343,7 +26352,7 @@ async function ndLoad(){
       var planned = 0; (d.items || []).forEach(function(it){ if(!it || !it.step) return; var r = najeStepRange(it.step); var all = (pMap[d.set_id] || []).filter(function(n){ return n >= r.lo && n <= r.hi; }); planned += (Array.isArray(it.problems) && it.problems.length) ? it.problems.filter(function(n){ return all.indexOf(n) !== -1; }).length : all.length; });
       return { day: d, stu: u, set: st, sub: sub, status: status, subDate: subDate,
                doneSteps: (sub && sub.status === 'in_progress' && sub.result && Array.isArray(sub.result.done_steps)) ? sub.result.done_steps.length : 0,
-               stepN: (d.items || []).filter(function(it){ return it && it.step; }).length, isLate: d.due_date < D, correct: correct, graded: graded, total: items.length || planned, wrong: wrong, answered: answered, planned: planned,
+               stepN: (d.items || []).filter(function(it){ return it && it.step; }).length, isLate: d.due_date < D, weekOnly: !!d._weekOnly, correct: correct, graded: graded, total: items.length || planned, wrong: wrong, answered: answered, planned: planned,
                items: items.slice().sort(function(a, b){ return a.no - b.no; }) };
     }).filter(function(r){ return r.stu.id && r.stu.status === 'active' && !r.stu.is_test; });
     // 주간 누적: 같은 학생×세트의 일~목 줄 전부 + 응시 → r.week (기준일 D 이후 날은 '진행 전')
@@ -26362,18 +26371,19 @@ async function ndLoad(){
           var its = (st === 'ontime' || st === 'late') && sub.result && Array.isArray(sub.result.items) ? sub.result.items : [];
           var c = 0, g = 0, wr = []; its.forEach(function(it){ if(it.graded){ g++; if(it.is_correct) c++; else wr.push(it.no); } });
           var planned = 0; (d.items || []).forEach(function(it){ if(!it || !it.step) return; var rg = najeStepRange(it.step); var all = (pMap[d.set_id] || []).filter(function(n){ return n >= rg.lo && n <= rg.hi; }); planned += (Array.isArray(it.problems) && it.problems.length) ? it.problems.filter(function(n){ return all.indexOf(n) !== -1; }).length : all.length; });
-          return { id: d.id, day_no: d.day_no, due_date: d.due_date, items: d.items, status: st, subDate: sd, correct: c, graded: g, planned: planned, wrong: wr.sort(function(a, b){ return a - b; }), focus: d.id === r.day.id };
+          return { id: d.id, day_no: d.day_no, due_date: d.due_date, items: d.items, status: st, subDate: sd, correct: c, graded: g, planned: planned, wrong: wr.sort(function(a, b){ return a - b; }), focus: d.id === r.day.id && !r.weekOnly };
         });
       });
     } catch(e){ console.error('[ndLoad week]', e); }
     // 같은 학생×N제는 한 줄: 이 날짜가 기한인 줄을 남기고, 이 날 낸 밀린 과제 줄은 요일 칸(⏰)으로만 보인다. 기한 줄이 없으면 가장 최근 밀린 줄 하나
     var grp = {}; _nd.rows.forEach(function(r){ var k = r.day.student_id + '|' + r.day.set_id; (grp[k] = grp[k] || []).push(r); });
     _nd.rows = Object.keys(grp).map(function(k){
-      var g = grp[k].slice().sort(function(a, b){ return (a.isLate - b.isLate) || (a.day.due_date < b.day.due_date ? 1 : a.day.due_date > b.day.due_date ? -1 : 0); });
-      var keep = g[0]; keep.lateDays = g.slice(1).filter(function(x){ return x.isLate; }).map(function(x){ return x.day.due_date; }).sort();
+      var rank = function(x){ return x.weekOnly ? 2 : (x.isLate ? 1 : 0); };
+      var g = grp[k].slice().sort(function(a, b){ return (rank(a) - rank(b)) || (a.day.due_date < b.day.due_date ? 1 : a.day.due_date > b.day.due_date ? -1 : 0); });
+      var keep = g[0]; keep.lateDays = g.slice(1).filter(function(x){ return x.isLate && !x.weekOnly; }).map(function(x){ return x.day.due_date; }).sort();
       return keep;
     });
-    _nd.rows.sort(function(a, b){ return (a.isLate - b.isLate) || String(a.stu.name).localeCompare(String(b.stu.name), 'ko'); });
+    _nd.rows.sort(function(a, b){ return ((a.isLate && !a.weekOnly) - (b.isLate && !b.weekOnly)) || String(a.stu.name).localeCompare(String(b.stu.name), 'ko'); });
     ndRender();
   } catch(e){ console.error('[ndLoad]', e); wrap.innerHTML = '<div style="padding:30px;text-align:center;color:#dc2626">불러오지 못했습니다: ' + _esc(e.message || e) + '</div>'; }
 }
@@ -26422,7 +26432,7 @@ function ndDayCell(w){
 function ndRender(){
   var wrap = document.getElementById('nd-wrap'); if(!wrap) return;
   var rows = ndVisibleRows(), tMap = {}; _nd.teachers.forEach(function(t){ tMap[t.id] = t.name; });
-  var sent = rows.filter(function(r){ return r.day.report_sent_at; }).length, none = rows.filter(function(r){ return r.status === 'none'; }).length, lateN = rows.filter(function(r){ return r.isLate || (r.lateDays && r.lateDays.length); }).length;
+  var sent = rows.filter(function(r){ return r.day.report_sent_at; }).length, none = rows.filter(function(r){ return r.status === 'none'; }).length, lateN = rows.filter(function(r){ return (r.isLate && !r.weekOnly) || (r.lateDays && r.lateDays.length); }).length;
   document.getElementById('nd-summary').innerHTML = _nd.rows.length ? ('📅 ' + ndLabel(_nd.date) + ' 과제 · <b>' + rows.length + '명</b> (미제출 ' + none + ' · 밀린 제출 ' + lateN + ') · 발송 <b>' + sent + '</b> / ' + rows.length
     + ' <span style="color:#9ca3af">· ✓ 당일 제출 &nbsp;⏰ 늦게 제출 &nbsp;− 미제출 &nbsp;· 노란 칸이 이 날짜 과제</span>') : '';
   if(!rows.length){ wrap.innerHTML = '<div style="padding:40px;text-align:center;color:#9ca3af"><div style="font-size:36px;margin-bottom:8px">📭</div>이 날짜에 요일 과제가 없습니다</div>'; return; }
@@ -26430,7 +26440,7 @@ function ndRender(){
   var html = '<table style="width:100%;border-collapse:collapse;font-size:12.5px;min-width:900px"><thead><tr style="background:#eff6ff">'
     + heads.map(function(h, i){ return '<th style="padding:8px 8px;border:1px solid #dbeafe;color:#1e40af;font-weight:700;text-align:' + (i === 3 || i === 5 ? 'left' : 'center') + ';white-space:nowrap' + (i >= 6 && i <= 10 ? ';min-width:46px' : '') + '">' + h + '</th>'; }).join('') + '</tr></thead><tbody>';
   rows.forEach(function(r, i){
-    var bg = r.day.report_sent_at ? '#f0fdf4' : (r.isLate ? '#fffbeb' : (i % 2 ? '#f8fafc' : '#fff'));
+    var bg = r.day.report_sent_at ? '#f0fdf4' : ((r.isLate && !r.weekOnly) ? '#fffbeb' : (i % 2 ? '#f8fafc' : '#fff'));
     var td = 'padding:7px 8px;border:1px solid #e5e7eb;vertical-align:middle;';
     var byNo = {}; ndWeekOf(r).forEach(function(w){ if(!byNo[w.day_no] || w.focus) byNo[w.day_no] = w; });
     var dayTds = '';
@@ -26442,7 +26452,7 @@ function ndRender(){
       + '<td style="' + td + 'text-align:center;color:#9ca3af">' + (i + 1) + '</td>'
       + '<td style="' + td + 'color:#6b7280;white-space:nowrap">' + _esc(r.stu.school || '') + '</td>'
       + '<td style="' + td + 'text-align:center;color:#6b7280">' + _esc(r.stu.grade || '') + '</td>'
-      + '<td style="' + td + 'font-weight:700;white-space:nowrap">' + _esc(r.stu.name) + (r.isLate ? ' <span title="밀린 과제를 이 날 제출" style="font-size:10px;background:#fef3c7;color:#92400e;border-radius:8px;padding:1px 6px">⏰ 밀림</span>' : '')
+      + '<td style="' + td + 'font-weight:700;white-space:nowrap">' + _esc(r.stu.name) + (r.weekOnly ? ' <span title="이 날짜 과제가 없어 같은 주 과제로 표시" style="font-size:10px;background:#f1f5f9;color:#64748b;border-radius:8px;padding:1px 6px">이 날 과제 없음</span>' : r.isLate ? ' <span title="밀린 과제를 이 날 제출" style="font-size:10px;background:#fef3c7;color:#92400e;border-radius:8px;padding:1px 6px">⏰ 밀림</span>' : '')
         + (r.lateDays && r.lateDays.length ? ' <span title="밀린 과제(' + r.lateDays.map(ndLabel).join(', ') + ')를 이 날 제출" style="font-size:10px;background:#fef3c7;color:#92400e;border-radius:8px;padding:1px 6px">⏰ 밀린 ' + r.lateDays.length + '일치 제출</span>' : '') + '</td>'
       + '<td style="' + td + 'text-align:center;color:#6b7280;white-space:nowrap">' + _esc(tMap[r.stu.teacher_id] || '') + '</td>'
       + '<td style="' + td + 'white-space:nowrap"><b>' + _esc(ndPartsText(r.day.items)) + '</b> <span style="color:#9ca3af;font-size:11px">' + _esc(ndStepNames(r.day.items)) + ' · ' + r.planned + '문항</span><div style="font-size:10px;color:#9ca3af">' + _esc(r.set.title || '') + '</div></td>'
