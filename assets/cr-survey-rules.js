@@ -98,6 +98,31 @@ window.CRS = (function(){
     if (to > cur) out.push([cur, to]);
     return out.slice(0, MAX_SLOTS).map(function(x){ return [hm(x[0]), hm(x[1])]; });
   }
+  /* ---- 12시간 입력(오전/오후 토글) ↔ 24시간 저장 ----
+     typing12: 입력 중 콜론(930→9:30, 1030→10:30). split12: 친 글자를 {h,mm} 로. from12(raw, ap): 24시간 HH:MM (13~23시를 치면 ap 무시하고 그대로).
+     to12(HH:MM): {text:'9:30', ap:'am'|'pm'} */
+  function typing12(raw){ var d = String(raw || '').replace(/\D/g, '').slice(0, 4); return d.length === 3 ? d[0] + ':' + d.slice(1) : (d.length === 4 ? d.slice(0, 2) + ':' + d.slice(2) : d); }
+  function split12(raw){
+    var t = String(raw || '').trim(); if (!t) return null; var h, mm;
+    if (t.indexOf(':') !== -1) { var p = t.split(':'); if (!/^\d{1,2}$/.test(p[0]) || !/^\d{1,2}$/.test(p[1] || '0')) return { bad: true }; h = +p[0]; mm = +((p[1] || '0').length === 1 ? (p[1] || '0') + '0' : p[1]); }
+    else { var d = t.replace(/\D/g, ''); if (!d || d !== t) return { bad: true }; if (d.length <= 2) { h = +d; mm = 0; } else if (d.length === 3) { h = +d[0]; mm = +d.slice(1); } else if (d.length === 4) { h = +d.slice(0, 2); mm = +d.slice(2); } else return { bad: true }; }
+    if (h > 23 || mm > 59) return { bad: true };
+    return { h: h, mm: mm };
+  }
+  function from12(raw, ap){
+    var sp = split12(raw); if (!sp || sp.bad) return '';
+    var h = sp.h;
+    if (h >= 13) { /* 24시간으로 친 것 */ }
+    else if (h === 12) h = (ap === 'am') ? 0 : 12;
+    else if (h === 0) h = 0;
+    else if (ap === 'pm') h += 12;
+    return hm(h * 60 + sp.mm);
+  }
+  function to12(v){
+    if (!isHM(v)) return { text: '', ap: 'pm' };
+    var h = +v.slice(0, 2), ap = h >= 12 ? 'pm' : 'am', h12 = h % 12; if (h12 === 0) h12 = 12;
+    return { text: h12 + ':' + v.slice(3, 5), ap: ap };
+  }
   function minutes(o){ var t = 0; slots(o).forEach(function(x){ t += m(x[1]) - m(x[0]); }); return t; }
   /* 제출 직전 정리: 미복귀면 out 을 타학원 시작으로 채우고 out_auto 표시 */
   function finalize(o){
@@ -108,6 +133,6 @@ window.CRS = (function(){
   }
   /* 한 줄 요약(관리자 표·학생 확인용). esc 는 호출 쪽 이스케이프 함수 */
   function acadText(x, esc){ return esc(x.subject) + ' ' + esc(x.from) + '~' + esc(x.to) + (x.back === true ? ' → 복귀 ' + esc(x.back_at) : (x.back === false ? ' → 미복귀(하원)' : '')); }
-  return { LUNCH_MAX: LUNCH_MAX, LUNCH_MAX_HOME: LUNCH_MAX_HOME, MAX_SLOTS: MAX_SLOTS, isHM: isHM, m: m, hm: hm, typing: typing, normalize: normalize,
+  return { LUNCH_MAX: LUNCH_MAX, LUNCH_MAX_HOME: LUNCH_MAX_HOME, MAX_SLOTS: MAX_SLOTS, isHM: isHM, m: m, hm: hm, typing: typing, normalize: normalize, typing12: typing12, split12: split12, from12: from12, to12: to12,
            noReturn: noReturn, effOut: effOut, check: check, slots: slots, minutes: minutes, finalize: finalize, acadText: acadText };
 })();
