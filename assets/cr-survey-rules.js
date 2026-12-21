@@ -1,11 +1,11 @@
 /* 청라관 스케줄 조사 — 공통 규칙 (schedule.html 학생 입력 · cheongna.html 관리자 수정/반영 이 같이 쓴다)
-   하루 답안 o = { off, in, out, out_auto, lunch:[a,b], lunch_home, acad:[{from,to,subject, back(true|false|undefined), back_at}] }
-   · 점심 상한 LUNCH_MAX(분) — 집 식사 체크와 무관하게 동일(12/21 사용자 결정, 체크는 기록용), LUNCH_MAX_HOME 은 같은 값으로 남김
+   하루 답안 o = { off, in, out, out_auto, lunch:[a,b], acad:[{from,to,subject, back(true|false|undefined), back_at}] }
+   · 점심 상한 LUNCH_MAX(분) — 집 식사 체크 항목은 12/21 사용자 결정으로 제거(옛 답안의 lunch_home 은 무시)
    · 등원 뒤 타학원은 복귀/미복귀 중 하나를 꼭 고른다. 복귀면 복귀 시간(타학원 끝 이후)부터 다시 공부, 미복귀면 그 타학원 시작이 곧 하원
    · 등원 전 타학원(끝 ≤ 등원)은 참고만
    · 공부 구간 = 등원~하원 − 점심 − 타학원(복귀까지), 최대 MAX_SLOTS 개 */
 window.CRS = (function(){
-  var LUNCH_MAX = 60, LUNCH_MAX_HOME = 60, MAX_SLOTS = 4;
+  var LUNCH_MAX = 60, MAX_SLOTS = 4;
   function isHM(t){ return /^([01]\d|2[0-3]):[0-5]\d$/.test(t || ''); }
   function m(t){ var p = String(t).split(':'); return (+p[0]) * 60 + (+p[1]); }
   function hm(x){ return String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0'); }
@@ -133,6 +133,6 @@ window.CRS = (function(){
   }
   /* 한 줄 요약(관리자 표·학생 확인용). esc 는 호출 쪽 이스케이프 함수 */
   function acadText(x, esc){ return esc(x.subject) + ' ' + esc(x.from) + '~' + esc(x.to) + (x.back === true ? ' → 복귀 ' + esc(x.back_at) : (x.back === false ? ' → 미복귀(하원)' : '')); }
-  return { LUNCH_MAX: LUNCH_MAX, LUNCH_MAX_HOME: LUNCH_MAX_HOME, MAX_SLOTS: MAX_SLOTS, isHM: isHM, m: m, hm: hm, typing: typing, normalize: normalize, typing12: typing12, split12: split12, from12: from12, to12: to12,
+  return { LUNCH_MAX: LUNCH_MAX, MAX_SLOTS: MAX_SLOTS, isHM: isHM, m: m, hm: hm, typing: typing, normalize: normalize, typing12: typing12, split12: split12, from12: from12, to12: to12,
            noReturn: noReturn, effOut: effOut, check: check, slots: slots, minutes: minutes, finalize: finalize, acadText: acadText };
 })();
