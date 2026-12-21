@@ -1,11 +1,11 @@
 /* 청라관 스케줄 조사 — 공통 규칙 (schedule.html 학생 입력 · cheongna.html 관리자 수정/반영 이 같이 쓴다)
    하루 답안 o = { off, in, out, out_auto, lunch:[a,b], lunch_home, acad:[{from,to,subject, back(true|false|undefined), back_at}] }
-   · 점심 상한 LUNCH_MAX(분), 집 식사 체크면 LUNCH_MAX_HOME (숫자는 화면에 안 보인다)
+   · 점심 상한 LUNCH_MAX(분) — 집 식사 체크와 무관하게 동일(12/21 사용자 결정, 체크는 기록용), LUNCH_MAX_HOME 은 같은 값으로 남김
    · 등원 뒤 타학원은 복귀/미복귀 중 하나를 꼭 고른다. 복귀면 복귀 시간(타학원 끝 이후)부터 다시 공부, 미복귀면 그 타학원 시작이 곧 하원
    · 등원 전 타학원(끝 ≤ 등원)은 참고만
    · 공부 구간 = 등원~하원 − 점심 − 타학원(복귀까지), 최대 MAX_SLOTS 개 */
 window.CRS = (function(){
-  var LUNCH_MAX = 60, LUNCH_MAX_HOME = 90, MAX_SLOTS = 4;
+  var LUNCH_MAX = 60, LUNCH_MAX_HOME = 60, MAX_SLOTS = 4;
   function isHM(t){ return /^([01]\d|2[0-3]):[0-5]\d$/.test(t || ''); }
   function m(t){ var p = String(t).split(':'); return (+p[0]) * 60 + (+p[1]); }
   function hm(x){ return String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0'); }
@@ -58,7 +58,7 @@ window.CRS = (function(){
       if (!isHM(o.lunch[0]) || !isHM(o.lunch[1])) return '점심 시간을 18:00 처럼 넣어 주세요.';
       var la = m(o.lunch[0]), lb = m(o.lunch[1]);
       if (lb <= la) return '점심: 끝이 시작보다 빠릅니다.';
-      if (lb - la > (o.lunch_home ? LUNCH_MAX_HOME : LUNCH_MAX)) return o.lunch_home ? '점심 시간이 너무 깁니다.' : '점심은 최대 1시간까지 넣을 수 있어요.';
+      if (lb - la > LUNCH_MAX) return '점심은 최대 1시간까지 넣을 수 있어요.';
       blocks.push({ a: la, b: lb, n: '점심' });
     }
     acad.sort(function(p, q){ return m(p.from) - m(q.from); });
