@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 청라관 출결 [v0.2]</title>
+<title>BMAPS · 청라관 출결 [v0.2.1]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <style>
@@ -122,7 +122,7 @@
 <body>
 <div class="app">
   <div class="topbar">
-    <span class="t">🏢 BMAPS · 청라관 출결</span><span class="v">v0.2</span>
+    <span class="t">🏢 BMAPS · 청라관 출결</span><span class="v">v0.2.1</span>
     <span class="sp"></span>
     <button id="mode-kiosk" onclick="crShowKiosk()" style="display:none">📱 키오스크</button>
     <button id="mode-admin" onclick="crOpenAdmin()">🔧 관리</button>
@@ -271,7 +271,7 @@
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-window.CHEONGNA_VERSION = 'v0.2';
+window.CHEONGNA_VERSION = 'v0.2.1';
 var CR_BRANCH_ID = '79a12fae-74a0-45ae-854d-103caff9c0cc';   /* branches.청라관 — 학생 등록 목록 기본 범위 */
 var DAY_KO = ['일','월','화','수','목','금','토'];
 
@@ -767,25 +767,32 @@ function crSurveyNewToken(){ var a = new Uint8Array(12); crypto.getRandomValues(
 function crSurveyStatus(sid){ var r = _cr.surveys[sid]; return r ? r.status : 'none'; }
 function crSurveyTag(st){ return { none:'<span class="tag sv-none">미제출</span>', submitted:'<span class="tag sv-sub">제출</span>', applied:'<span class="tag sv-app">반영됨</span>', reopened:'<span class="tag sv-re">다시 열림</span>' }[st] || st; }
 function crSurveyWhen(ts){ if (!ts) return ''; var d = new Date(ts); return (d.getMonth()+1) + '/' + d.getDate() + ' ' + String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0'); }
-/* 하루 답안 → 공부 구간 [[a,b],...] (등원~하원에서 점심·타학원을 뺀다, 0분 구간은 버림) */
+/* 하루 답안 → 공부 구간 [[a,b],...] (schedule.html svSlots 와 같은 규칙)
+   등원~하원에서 점심·타학원을 뺀다. 복귀 체크된 타학원은 복귀 시간까지, 복귀 안 하는 타학원이면 그 시작이 곧 하원(제출 때 out 도 그 값으로 채워짐). 등원 전 타학원은 무시 */
 function crSurveySlots(a){
   if (!a || a.off || !a['in'] || !a.out) return [];
-  var blocks = [];
-  if (a.lunch && a.lunch[0] && a.lunch[1]) blocks.push([a.lunch[0], a.lunch[1]]);
-  (a.acad || []).forEach(function(x){ if (x.from && x.to) blocks.push([x.from, x.to]); });
-  blocks.sort(function(p, q){ return hm2min(p[0]) - hm2min(q[0]); });
-  var out = [], cur = a['in'];
-  blocks.forEach(function(bl){ if (hm2min(bl[0]) > hm2min(cur)) out.push([cur, bl[0]]); if (hm2min(bl[1]) > hm2min(cur)) cur = bl[1]; });
-  if (hm2min(a.out) > hm2min(cur)) out.push([cur, a.out]);
-  return out.slice(0, CR_MAX_SLOTS);
+  var ti = hm2min(a['in']), to = hm2min(a.out), blocks = [];
+  if (a.lunch && a.lunch[0] && a.lunch[1]) blocks.push([hm2min(a.lunch[0]), hm2min(a.lunch[1])]);
+  (a.acad || []).forEach(function(x){
+    if (!x.from || !x.to) return; var fa = hm2min(x.from), fb = hm2min(x.to);
+    if (fb <= ti || fa >= to) return;
+    blocks.push([fa, x.back && x.back_at ? Math.max(fb, hm2min(x.back_at)) : fb]);
+  });
+  blocks.sort(function(p, q){ return p[0] - q[0]; });
+  var out = [], cur = ti;
+  blocks.forEach(function(b){ if (b[0] > cur) out.push([cur, b[0]]); if (b[1] > cur) cur = b[1]; });
+  if (to > cur) out.push([cur, to]);
+  var hm = function(m){ return String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0'); };
+  return out.slice(0, CR_MAX_SLOTS).map(function(x){ return [hm(x[0]), hm(x[1])]; });
 }
+function crSurveyAcadText(x){ return esc(x.subject) + ' ' + esc(x.from) + '~' + esc(x.to) + (x.back === true ? ' → 복귀 ' + esc(x.back_at) : (x.back === false ? ' → 미복귀(하원)' : '')); }
 function crSurveyDayText(sid, dow){
   var r = _cr.surveys[sid]; if (!r || !r.answers) return '';
   var a = r.answers[String(dow)]; if (!a) return '';
   if (a.off) return '안 오는 요일';
-  var parts = ['등원 ' + esc(a['in']) + ' · 하원 ' + esc(a.out)];
-  if (a.lunch && a.lunch[0]) parts.push('점심 ' + esc(a.lunch[0]) + '~' + esc(a.lunch[1]));
-  (a.acad || []).forEach(function(x){ parts.push(esc(x.subject) + ' ' + esc(x.from) + '~' + esc(x.to)); });
+  var parts = ['등원 ' + esc(a['in']) + ' · 하원 ' + esc(a.out) + (a.out_auto ? '(타학원)' : '')];
+  if (a.lunch && a.lunch[0]) parts.push('점심 ' + esc(a.lunch[0]) + '~' + esc(a.lunch[1]) + (a.lunch_home ? '(집)' : ''));
+  (a.acad || []).forEach(function(x){ parts.push(crSurveyAcadText(x)); });
   return parts.join(' · ');
 }
 function crSurveyList(){
@@ -845,7 +852,7 @@ function crSurveyView(sid){
   var rows = [1,2,3,4,5].map(function(d){
     var a = ans[String(d)], sl = crSurveySlots(a); total += slotsMinutes(sl);
     return '<tr><td style="font-weight:800;color:#0f766e">' + DAY_KO[d] + '</td><td>' + (!a ? '<span class="muted">—</span>' : (a.off ? '<span class="muted">안 옴</span>' : '<b>' + esc(a['in']) + ' ~ ' + esc(a.out) + '</b>'
-      + (a.lunch && a.lunch[0] ? '<br>점심 ' + esc(a.lunch[0]) + '~' + esc(a.lunch[1]) : '') + (a.acad || []).map(function(x){ return '<br>' + esc(x.subject) + ' ' + esc(x.from) + '~' + esc(x.to); }).join(''))) + '</td>'
+      + (a.out_auto ? ' <span class="muted">(타학원 가면서 하원)</span>' : '') + (a.lunch && a.lunch[0] ? '<br>점심 ' + esc(a.lunch[0]) + '~' + esc(a.lunch[1]) + (a.lunch_home ? ' (집)' : '') : '') + (a.acad || []).map(function(x){ return '<br>' + crSurveyAcadText(x); }).join(''))) + '</td>'
       + '<td style="color:#0f766e;font-weight:700">' + (sl.length ? esc(slotsText(sl)) + '<div class="muted">' + min2hm(slotsMinutes(sl)) + '</div>' : '<span class="muted">—</span>') + '</td></tr>';
   }).join('');
   var el = document.createElement('div'); el.className = 'modal'; el.id = 'cr-modal';

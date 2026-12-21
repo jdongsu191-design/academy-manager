@@ -34,6 +34,10 @@
   .acad .tr { margin-bottom: 6px; }
   .acad input[type=text] { font-size: 14px; }
   .acad .x { border: none; background: #fee2e2; color: #b91c1c; border-radius: 8px; padding: 6px 10px; font-weight: 700; font-size: 12px; }
+  .acad .bk { display: none; margin-top: 6px; padding-top: 6px; border-top: 1px dashed #e2e8f0; }
+  .acad .bk.show { display: block; }
+  .acad .bk .tr { margin: 4px 0 0; }
+  .auto { font-size: 13px; color: #92400e; background: #fef3c7; border-radius: 8px; padding: 7px 10px; }
   .add { width: 100%; padding: 8px; border-radius: 10px; border: 1.5px dashed #99f6e4; background: #f0fdfa; color: #0f766e; font-weight: 700; font-size: 13px; }
   .err { color: #dc2626; font-size: 12.5px; font-weight: 700; margin-top: 6px; min-height: 16px; }
   .sum { font-size: 12.5px; color: #0f766e; font-weight: 700; margin-top: 6px; }
@@ -66,7 +70,8 @@
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-window.SCHEDULE_VERSION = 'v1.0';
+window.SCHEDULE_VERSION = 'v1.1';
+var LUNCH_MAX = 60, LUNCH_MAX_HOME = 90;   /* 점심 상한(분). 집 식사 체크 시 상한만 늘고 화면에 숫자는 안 보인다 */
 var DAY_KO = ['', '월', '화', '수', '목', '금'];
 var _sv = { token: '', data: null, acadCount: {} };
 
@@ -106,9 +111,10 @@ function svRenderForm(ans, reopened){
       + (d > 1 ? '<button class="cp" onclick="svCopy(' + d + ')">⇧ 월요일과 같게</button>' : '') + '</div>'
       + '<div id="body-' + d + '">'
       + '<div class="row"><div class="lb">등원</div><div class="tr"><input type="time" id="in-' + d + '" value="' + esc(a['in'] || '') + '" oninput="svSum(' + d + ')"></div></div>'
-      + '<div class="row"><div class="lb">점심<small>안 먹으면 비움</small></div><div class="tr"><input type="time" id="lu-a-' + d + '" value="' + esc(a.lunch ? a.lunch[0] : '') + '" oninput="svSum(' + d + ')"><span class="til">~</span><input type="time" id="lu-b-' + d + '" value="' + esc(a.lunch ? a.lunch[1] : '') + '" oninput="svSum(' + d + ')"></div></div>'
+      + '<div class="row"><div class="lb">점심<small>안 먹으면 비움</small></div><div><div class="tr"><input type="time" id="lu-a-' + d + '" value="' + esc(a.lunch ? a.lunch[0] : '') + '" oninput="svSum(' + d + ')"><span class="til">~</span><input type="time" id="lu-b-' + d + '" value="' + esc(a.lunch ? a.lunch[1] : '') + '" oninput="svSum(' + d + ')"></div>'
+      + '<label class="chk" style="margin-top:6px"><input type="checkbox" id="lu-home-' + d + '"' + (a.lunch_home ? ' checked' : '') + ' onchange="svSum(' + d + ')"> 집에서 식사</label></div></div>'
       + '<div class="row" style="align-items:start"><div class="lb" style="padding-top:8px">타학원<small>과목까지</small></div><div><div id="acad-' + d + '"></div><button class="add" onclick="svAcadAdd(' + d + ')">＋ 타학원 추가</button></div></div>'
-      + '<div class="row"><div class="lb">하원</div><div class="tr"><input type="time" id="out-' + d + '" value="' + esc(a.out || '') + '" oninput="svSum(' + d + ')"></div></div>'
+      + '<div class="row"><div class="lb">하원</div><div><div class="tr"><input type="time" id="out-' + d + '" value="' + esc(a.out || '') + '" oninput="svSum(' + d + ')"></div><div class="auto" id="out-auto-' + d + '" style="display:none"></div></div></div>'
       + '<div class="sum" id="sum-' + d + '"></div><div class="err" id="err-' + d + '"></div>'
       + '</div></div>';
   }
@@ -124,7 +130,9 @@ function svAcadAdd(d, val){
   var i = _sv.acadCount[d]++;
   var box = el('acad-' + d), row = document.createElement('div'); row.className = 'acad'; row.id = 'acad-' + d + '-' + i;
   row.innerHTML = '<div class="tr"><input type="time" class="ac-a" value="' + esc(val ? val.from : '') + '" oninput="svSum(' + d + ')"><span class="til">~</span><input type="time" class="ac-b" value="' + esc(val ? val.to : '') + '" oninput="svSum(' + d + ')"><button class="x" onclick="svAcadDel(' + d + ',' + i + ')">삭제</button></div>'
-    + '<input type="text" class="ac-s" placeholder="과목 (예: 영어, 국어)" maxlength="30" value="' + esc(val ? val.subject : '') + '" oninput="svSum(' + d + ')">';
+    + '<input type="text" class="ac-s" placeholder="과목 (예: 영어, 국어)" maxlength="30" value="' + esc(val ? val.subject : '') + '" oninput="svSum(' + d + ')">'
+    + '<div class="bk"><label class="chk"><input type="checkbox" class="ac-back"' + (val && val.back ? ' checked' : '') + ' onchange="svSum(' + d + ')"> 끝나고 베스티안으로 복귀해요</label>'
+    + '<div class="tr ac-bk-row" style="display:none"><span class="til">복귀 시간</span><input type="time" class="ac-bk" value="' + esc(val && val.back_at ? val.back_at : '') + '" oninput="svSum(' + d + ')"></div></div>';
   box.appendChild(row);
 }
 function svAcadDel(d, i){ var r = el('acad-' + d + '-' + i); if (r) r.remove(); svSum(d); }
@@ -139,57 +147,114 @@ function svReadDay(d){
   var o = { off: false, 'in': el('in-' + d).value || '', out: el('out-' + d).value || '' };
   var la = el('lu-a-' + d).value, lb = el('lu-b-' + d).value;
   if (la || lb) o.lunch = [la, lb];
+  if (o.lunch && el('lu-home-' + d).checked) o.lunch_home = true;
   o.acad = [];
   document.querySelectorAll('#acad-' + d + ' .acad').forEach(function(r){
     var a = r.querySelector('.ac-a').value, b = r.querySelector('.ac-b').value, s = (r.querySelector('.ac-s').value || '').trim();
-    if (a || b || s) o.acad.push({ from: a, to: b, subject: s });
+    if (a || b || s) {
+      var it = { from: a, to: b, subject: s };
+      if (o['in'] && a && hm2min(a) > hm2min(o['in'])) { it.back = r.querySelector('.ac-back').checked; if (it.back) it.back_at = r.querySelector('.ac-bk').value || ''; }   /* 등원 뒤 타학원만 복귀 여부 */
+      o.acad.push(it);
+    }
   });
   return o;
 }
-/* 하루 검증 + 공부 시간 요약. 오류 문구를 돌려준다(없으면 null) */
+/* 하루 검증 + 공부 시간 요약. 오류 문구를 돌려준다(없으면 null)
+   · 점심 상한 LUNCH_MAX, 집 식사 체크면 LUNCH_MAX_HOME (숫자는 화면에 안 보임)
+   · 등원 뒤 타학원: 복귀 체크면 복귀 시간(타학원 끝 이후)부터 다시 공부, 복귀 안 하면 그 타학원 가면서 하원(하원 칸 자동)
+   · 등원 전 타학원(끝 ≤ 등원)은 참고만 */
+function svNoReturn(o){ /* 복귀 안 하는 첫 타학원 (하원이 여기서 결정된다) */
+  if (!o || o.off || !o['in']) return null;
+  var ti = hm2min(o['in']), list = (o.acad || []).filter(function(x){ return x.from && hm2min(x.from) > ti && x.back === false; });
+  list.sort(function(p, q){ return hm2min(p.from) - hm2min(q.from); });
+  return list[0] || null;
+}
+function svEffOut(o){ var nr = svNoReturn(o); return nr ? nr.from : o.out; }
 function svCheckDay(d, o){
   if (o.off) return null;
-  if (!o['in'] || !o.out) return '등원·하원 시간을 모두 넣어 주세요.';
-  var ti = hm2min(o['in']), to = hm2min(o.out);
-  if (to <= ti) return '하원이 등원보다 빠릅니다.';
+  if (!o['in']) return '등원 시간을 넣어 주세요.';
+  var nr = svNoReturn(o), outT = svEffOut(o);
+  if (!outT) return '하원 시간을 넣어 주세요.';
+  var ti = hm2min(o['in']), to = hm2min(outT);
+  if (to <= ti) return nr ? '타학원 시작이 등원보다 빨라요.' : '하원이 등원보다 빠릅니다.';
   var blocks = [];
   if (o.lunch) {
     if (!o.lunch[0] || !o.lunch[1]) return '점심 시작·끝을 모두 넣거나 둘 다 비워 주세요.';
-    blocks.push({ a: hm2min(o.lunch[0]), b: hm2min(o.lunch[1]), n: '점심' });
+    var la = hm2min(o.lunch[0]), lb = hm2min(o.lunch[1]);
+    if (lb <= la) return '점심: 끝이 시작보다 빠릅니다.';
+    if (lb - la > (o.lunch_home ? LUNCH_MAX_HOME : LUNCH_MAX)) return o.lunch_home ? '점심 시간이 너무 깁니다.' : '점심은 최대 1시간까지 넣을 수 있어요.';
+    blocks.push({ a: la, b: lb, n: '점심' });
   }
-  for (var i = 0; i < (o.acad || []).length; i++) {
-    var x = o.acad[i];
-    if (!x.from || !x.to) return '타학원 ' + (i+1) + ': 시작·끝 시간을 넣어 주세요.';
-    if (!x.subject) return '타학원 ' + (i+1) + ': 과목을 적어 주세요.';
-    blocks.push({ a: hm2min(x.from), b: hm2min(x.to), n: '타학원(' + x.subject + ')' });
+  var acad = (o.acad || []).slice().sort(function(p, q){ return hm2min(p.from || '00:00') - hm2min(q.from || '00:00'); });
+  for (var i = 0; i < acad.length; i++) {
+    var x = acad[i], nm = '타학원' + (acad.length > 1 ? ' ' + (i+1) : '') + (x.subject ? '(' + x.subject + ')' : '');
+    if (!x.from || !x.to) return nm + ': 시작·끝 시간을 넣어 주세요.';
+    if (!x.subject) return nm + ': 과목을 적어 주세요.';
+    var fa = hm2min(x.from), fb = hm2min(x.to);
+    if (fb <= fa) return nm + ': 끝이 시작보다 빠릅니다.';
+    if (fb <= ti) continue;                                   /* 등원 전 타학원 */
+    if (fa <= ti) return nm + ': 등원 시간과 겹칩니다. 타학원이 끝난 뒤 시간을 등원으로 넣어 주세요.';
+    if (nr && x !== nr && fa >= hm2min(nr.from)) return nm + ': 복귀하지 않는 타학원(' + nr.subject + ') 뒤에는 더 넣을 수 없어요.';
+    if (x.back === false) { blocks.push({ a: fa, b: fa, n: nm, cut: true }); continue; }   /* 하원 = 시작 */
+    if (x.back === true) {
+      if (!x.back_at) return nm + ': 복귀 시간을 넣어 주세요.';
+      var bk = hm2min(x.back_at);
+      if (bk < fb) return nm + ': 복귀 시간이 타학원 끝보다 빠릅니다.';
+      if (bk > to) return nm + ': 복귀 시간이 하원보다 늦습니다.';
+      blocks.push({ a: fa, b: bk, n: nm });
+    } else blocks.push({ a: fa, b: fb, n: nm });
   }
   for (var j = 0; j < blocks.length; j++) {
-    var bl = blocks[j];
-    if (bl.b <= bl.a) return bl.n + ': 끝이 시작보다 빠릅니다.';
+    var bl = blocks[j]; if (bl.cut) continue;
     if (bl.a < ti || bl.b > to) return bl.n + ': 등원~하원 사이여야 합니다.';
   }
-  blocks.sort(function(p, q){ return p.a - q.a; });
-  for (var k = 1; k < blocks.length; k++) if (blocks[k].a < blocks[k-1].b) return blocks[k-1].n + '와(과) ' + blocks[k].n + ' 시간이 겹칩니다.';
+  var bs = blocks.filter(function(b){ return !b.cut; }).sort(function(p, q){ return p.a - q.a; });
+  for (var k = 1; k < bs.length; k++) if (bs[k].a < bs[k-1].b) return bs[k-1].n + '와(과) ' + bs[k].n + ' 시간이 겹칩니다.';
   return null;
 }
-function svStudyMin(o){
-  if (o.off) return 0;
-  var m = hm2min(o.out) - hm2min(o['in']);
-  if (o.lunch && o.lunch[0] && o.lunch[1]) m -= Math.max(0, hm2min(o.lunch[1]) - hm2min(o.lunch[0]));
-  (o.acad || []).forEach(function(x){ if (x.from && x.to) m -= Math.max(0, hm2min(x.to) - hm2min(x.from)); });
-  return Math.max(0, m);
+/* 하루 공부 구간 [[a,b],...] — cheongna.html crSurveySlots 와 같은 규칙 */
+function svSlots(o){
+  if (!o || o.off || !o['in']) return [];
+  var outT = svEffOut(o); if (!outT) return [];
+  var ti = hm2min(o['in']), to = hm2min(outT), blocks = [];
+  if (o.lunch && o.lunch[0] && o.lunch[1]) blocks.push([hm2min(o.lunch[0]), hm2min(o.lunch[1])]);
+  (o.acad || []).forEach(function(x){
+    if (!x.from || !x.to) return; var fa = hm2min(x.from), fb = hm2min(x.to);
+    if (fb <= ti || fa >= to) return;
+    blocks.push([fa, x.back && x.back_at ? Math.max(fb, hm2min(x.back_at)) : fb]);
+  });
+  blocks.sort(function(p, q){ return p[0] - q[0]; });
+  var out = [], cur = ti;
+  blocks.forEach(function(b){ if (b[0] > cur) out.push([cur, b[0]]); if (b[1] > cur) cur = b[1]; });
+  if (to > cur) out.push([cur, to]);
+  return out;
+}
+function svStudyMin(o){ var m = 0; svSlots(o).forEach(function(x){ m += x[1] - x[0]; }); return m; }
+/* 타학원 행마다 복귀 항목 표시 여부·하원 자동 안내 갱신 */
+function svRefreshDay(d){
+  var inV = el('in-' + d).value, ti = hm2min(inV);
+  document.querySelectorAll('#acad-' + d + ' .acad').forEach(function(r){
+    var a = r.querySelector('.ac-a').value, after = !!(inV && a && hm2min(a) > ti);
+    r.querySelector('.bk').classList.toggle('show', after);
+    r.querySelector('.ac-bk-row').style.display = (after && r.querySelector('.ac-back').checked) ? '' : 'none';
+  });
+  var o = svReadDay(d), nr = o.off ? null : svNoReturn(o), outEl = el('out-' + d), auto = el('out-auto-' + d);
+  outEl.disabled = !!nr; outEl.style.display = nr ? 'none' : '';
+  auto.style.display = nr ? '' : 'none';
+  if (nr) auto.textContent = '타학원(' + nr.subject + ') 가면서 하원 → ' + nr.from + ' 하원으로 기록됩니다. 복귀한다면 위에서 복귀를 체크해 주세요.';
 }
 function svSum(d){
+  svRefreshDay(d);
   var o = svReadDay(d), e = svCheckDay(d, o);
   el('err-' + d).textContent = e || '';
-  el('sum-' + d).textContent = (!o.off && !e && o['in'] && o.out) ? '청라관 공부 시간 약 ' + min2hm(svStudyMin(o)) : '';
+  el('sum-' + d).textContent = (!o.off && !e && o['in'] && svEffOut(o)) ? '청라관 공부 시간 약 ' + min2hm(svStudyMin(o)) : '';
 }
 function svCopy(d){
   var src = svReadDay(1);
   el('off-' + d).checked = !!src.off; svOff(d, true);
   if (src.off) { svSum(d); return; }
   el('in-' + d).value = src['in']; el('out-' + d).value = src.out;
-  el('lu-a-' + d).value = src.lunch ? src.lunch[0] : ''; el('lu-b-' + d).value = src.lunch ? src.lunch[1] : '';
+  el('lu-a-' + d).value = src.lunch ? src.lunch[0] : ''; el('lu-b-' + d).value = src.lunch ? src.lunch[1] : ''; el('lu-home-' + d).checked = !!src.lunch_home;
   el('acad-' + d).innerHTML = ''; _sv.acadCount[d] = 0;
   (src.acad || []).forEach(function(x){ svAcadAdd(d, x); });
   svSum(d);
@@ -202,13 +267,13 @@ async function svSubmit(){
     var o = svReadDay(d), e = svCheckDay(d, o);
     el('err-' + d).textContent = e || '';
     if (e && !firstErr) firstErr = d;
-    if (!o.off) came++;
+    if (!o.off) { came++; var nr0 = svNoReturn(o); if (nr0) { o.out = nr0.from; o.out_auto = true; } }
     answers[String(d)] = o;
   }
   if (firstErr) { el('card-' + firstErr).scrollIntoView({ behavior: 'smooth', block: 'center' }); el('foot-msg').textContent = DAY_KO[firstErr] + '요일 입력을 확인해 주세요.'; return; }
   if (!came) { el('foot-msg').textContent = '월~금 모두 안 오는 것으로 되어 있습니다. 확인해 주세요.'; return; }
   var lines = [];
-  for (var d2 = 1; d2 <= 5; d2++) { var a = answers[String(d2)]; lines.push(DAY_KO[d2] + ': ' + (a.off ? '안 옴' : a['in'] + '~' + a.out + (a.lunch ? ' · 점심 ' + a.lunch[0] + '~' + a.lunch[1] : '') + (a.acad && a.acad.length ? ' · ' + a.acad.map(function(x){ return x.subject + ' ' + x.from + '~' + x.to; }).join(', ') : ''))); }
+  for (var d2 = 1; d2 <= 5; d2++) { var a = answers[String(d2)]; lines.push(DAY_KO[d2] + ': ' + (a.off ? '안 옴' : a['in'] + '~' + a.out + (a.lunch ? ' · 점심 ' + a.lunch[0] + '~' + a.lunch[1] + (a.lunch_home ? '(집)' : '') : '') + (a.acad && a.acad.length ? ' · ' + a.acad.map(function(x){ return x.subject + ' ' + x.from + '~' + x.to + (x.back === true ? ' 복귀 ' + x.back_at : (x.back === false ? ' 미복귀' : '')); }).join(', ') : ''))); }
   if (!confirm('이대로 제출할까요? 제출 후에는 직접 고칠 수 없습니다.\n\n' + lines.join('\n'))) return;
   var btn = el('btn-submit'); btn.disabled = true; btn.textContent = '제출 중...';
   try {
@@ -232,8 +297,8 @@ function svTable(ans){
   for (var d = 1; d <= 5; d++) {
     var a = ans[String(d)] || {};
     rows += '<tr><td class="d">' + DAY_KO[d] + '</td><td>' + (a.off ? '<span style="color:#94a3b8">안 옴</span>'
-      : '<b>' + esc(a['in']) + ' ~ ' + esc(a.out) + '</b>' + (a.lunch && a.lunch[0] ? '<br>점심 ' + esc(a.lunch[0]) + '~' + esc(a.lunch[1]) : '')
-        + (a.acad || []).map(function(x){ return '<br>' + esc(x.subject) + ' ' + esc(x.from) + '~' + esc(x.to); }).join('')
+      : '<b>' + esc(a['in']) + ' ~ ' + esc(a.out) + (a.out_auto ? ' <span style="color:#92400e;font-weight:500;font-size:11px">(타학원 가면서 하원)</span>' : '') + '</b>' + (a.lunch && a.lunch[0] ? '<br>점심 ' + esc(a.lunch[0]) + '~' + esc(a.lunch[1]) + (a.lunch_home ? ' (집)' : '') : '')
+        + (a.acad || []).map(function(x){ return '<br>' + esc(x.subject) + ' ' + esc(x.from) + '~' + esc(x.to) + (x.back === true ? ' → 복귀 ' + esc(x.back_at) : (x.back === false ? ' → 미복귀' : '')); }).join('')
         + '<br><span style="color:#0f766e;font-size:12px">공부 약 ' + min2hm(svStudyMin(a)) + '</span>') + '</td></tr>';
   }
   return '<div class="card ro"><table><thead><tr><th style="width:44px">요일</th><th>제출한 스케줄</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
