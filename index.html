@@ -23738,6 +23738,7 @@ async function mnrLoad(){
     .order('name');
   if(stuRes.error){ console.error(stuRes.error); return; }
   _mnrStudents = stuRes.data || [];
+  await mncSyncNajeApp(_mnrStudents.map(function(s){ return s.id; }), dates);
 
   var checksRes = await db.from('middle_naje_check')
     .select('*')
@@ -30404,6 +30405,18 @@ function mncOnBranchChange() {
   mncLoadStudents();
 }
 
+/* [초중등 N제 앱 → 체크 자동 반영] 그 주·그 학생들의 앱 제출(status submitted, 요일 단계)을 middle_naje_check 에 채운다(RPC mnc_sync_naje_app).
+   날짜 = 부여 시작일(없으면 제출일)이 속한 주 일요일 + (요일-1), 값 = 완료 + 정답 개수, source='naje_app'.
+   손 입력 칸(source null)은 건드리지 않는다. 실패해도 체크 표는 그대로 뜬다 */
+async function mncSyncNajeApp(studentIds, dates) {
+  try {
+    if (!studentIds || !studentIds.length || !dates || !dates.length) return 0;
+    var r = await db.rpc('mnc_sync_naje_app', { p_student_ids: studentIds, p_from: dates[0], p_to: dates[dates.length - 1] });
+    if (r.error) throw r.error;
+    return r.data || 0;
+  } catch(e) { console.warn('[mnc] N제 앱 반영 실패:', e); return 0; }
+}
+
 async function mncLoadStudents() {
   var adminPanel = document.getElementById('panel-admin-middle-naje');
   if (!adminPanel || !adminPanel.classList.contains('active')) return;
@@ -30459,6 +30472,7 @@ async function mncLoadStudents() {
     }
 
     var weekRange    = mncGetResultDateRange(_mncDate);
+    await mncSyncNajeApp(_mncStudents.map(function(s){ return s.id; }), weekRange.dates);
     var { data: allChecks } = await db.from('middle_naje_check').select('*').in('check_date', weekRange.dates);
 
     // [중등 N제 계획] 이 주에 걸친 계획 — 학생 칸 아래 뱃지·칸 윗선으로 보인다 (표가 없어도 체크는 돈다)
@@ -30516,6 +30530,8 @@ async function mncSaveAll() {
         score:        ch.is_completed === true ? score : null,
         teacher_id:   (_mncStudents.find(function(s){ return s.id === sid; }) || {}).teacher_id || null,
         created_by:   currentUser ? currentUser.id : null,
+        source:       null,          /* 손으로 고친 칸 — 앱 자동 반영이 더는 덮지 않는다 */
+        submission_id: null,
         updated_at:   new Date().toISOString()
       });
     });
@@ -30746,6 +30762,7 @@ function mncRenderTable() {
         var saved   = _mncData[d] && _mncData[d][s.id];
         var status  = saved ? (saved.is_completed === true ? 'done' : saved.is_completed === false ? 'undone' : '') : '';
         var score   = (saved && saved.score) || '';
+        var fromApp = !!(saved && saved.source === 'naje_app');
         var cellId  = 'mnc-cell-' + s.id + '-' + di;
         var cellBg  = isToday ? '#fffef0' : '';
         if (status === 'done')   cellBg = '#f0fdf4';
@@ -30766,6 +30783,7 @@ function mncRenderTable() {
             + 'class="mnc-score-inp" data-sid="' + s.id + '" data-di="' + di + '" data-date="' + d + '" '
             + 'oninput="mncMatrixScoreInput(this)" onkeydown="mncMatrixKeyDown(event,this)">'
             + '<span style="font-size:10px;color:#9ca3af;flex-shrink:0">점</span>'
+            + (fromApp ? '<span title="초중등 N제 앱 제출로 자동 반영(정답 개수). 고쳐서 저장하면 손 입력으로 바뀝니다" style="font-size:9px;font-weight:700;color:#1d4ed8;background:#dbeafe;border-radius:4px;padding:1px 3px;flex-shrink:0">앱</span>' : '')
             + '<button class="mnc-x-btn" id="mnc-x-' + s.id + '-' + di + '" '
             + 'data-sid="' + s.id + '" data-di="' + di + '" data-date="' + d + '" '
             + 'onclick="mncMatrixUndone(this)" onkeydown="mncXBtnKeyDown(event,this)" tabindex="0" '
@@ -31237,6 +31255,7 @@ async function mncLoadSummaryData() {
   var el = document.getElementById('mnc-summary-range-label');
   if (el) el.textContent = label;
   try {
+    await mncSyncNajeApp((_mncStudents || []).map(function(s){ return s.id; }), range.dates);
     var { data: checks, error } = await db.from('middle_naje_check')
       .select('*').in('check_date', range.dates);
     if (error) throw error;
