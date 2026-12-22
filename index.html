@@ -21491,6 +21491,15 @@ function _mrBranchName(bid){
 /* 전반 기록의 상대 선생님은 (id,name) 만 실려 오므로 분원은 따로 찾아야 한다.
    조회 범위(d.teachers) 밖이면 allUsers 로 넘어간다 — 분원 필터를 걸고 보면
    상대 분원 선생님이 d.teachers 에 없다. */
+/* [2026-12-22] 전반 기록에 당시 분원(from_branch_id·to_branch_id)이 있으면 그것을 쓴다 — 선생님이 분원을 옮겨도
+   옛 기록이 바뀌지 않게. 비어 있는 옛 기록은 선생님의 현재 분원으로(기존 동작). side: 'from' | 'to' */
+function _mrRecBranch(d, t, side){
+  if(!t) return null;
+  var rec = side === 'from' ? t.from_branch_id : t.to_branch_id;
+  if(rec) return rec;
+  var who = side === 'from' ? t.from_teacher : t.to_teacher;
+  return _mrTeacherBranch(d, who && who.id);
+}
 function _mrTeacherBranch(d, tid){
   if(!tid) return null;
   var t = (d.teachers || []).find(function(x){ return x.id === tid; });
@@ -21501,8 +21510,8 @@ function _mrTeacherBranch(d, tid){
 }
 function _mrIsCrossBranch(d, t){
   if(!t || !t.from_teacher || !t.to_teacher) return false;
-  var a = _mrTeacherBranch(d, t.from_teacher.id);
-  var b = _mrTeacherBranch(d, t.to_teacher.id);
+  var a = _mrRecBranch(d, t, 'from');
+  var b = _mrRecBranch(d, t, 'to');
   return !!(a && b && a !== b);
 }
 
@@ -22133,7 +22142,7 @@ function mrBuildReportHTML(r, d, branchName, forImage) {
   r.myIn.forEach(function(t){
     if (!t.student) return;
     var xb = _mrIsCrossBranch(d, t)
-      ? _mrBranchName(_mrTeacherBranch(d, t.from_teacher && t.from_teacher.id)) : '';
+      ? _mrBranchName(_mrRecBranch(d, t, 'from')) : '';
     evMap[t.student.id]  = (xb ? '분원이동 IN ← ' + xb + ' ' : '전반IN ← ')
                          + (t.from_teacher ? t.from_teacher.name + ' T' : '-') + ' (' + (t.transfer_date || '-') + ')';
     evType[t.student.id] = { label: xb ? '분원이동' : '전반IN', color: '#1d4ed8', bg: '#dbeafe' };
@@ -22141,7 +22150,7 @@ function mrBuildReportHTML(r, d, branchName, forImage) {
   r.myOut.forEach(function(t){
     if (!t.student) return;
     var xb = _mrIsCrossBranch(d, t)
-      ? _mrBranchName(_mrTeacherBranch(d, t.to_teacher && t.to_teacher.id)) : '';
+      ? _mrBranchName(_mrRecBranch(d, t, 'to')) : '';
     evMap[t.student.id]  = (xb ? '분원이동 OUT → ' + xb + ' ' : '전반OUT → ')
                          + (t.to_teacher ? t.to_teacher.name + ' T' : '-') + ' (' + (t.transfer_date || '-') + ')';
     evType[t.student.id] = { label: xb ? '분원이동' : '전반OUT', color: '#7e22ce', bg: '#ede9fe' };
@@ -22530,12 +22539,12 @@ function mrBuildBranchSummaryTable(results, d, bName) {
     var rows = xIn.map(function(x){
       return '· <b>' + x.s.name + '</b> (' + [x.s.school, x.s.grade].filter(Boolean).join(' ') + ') '
         + '입원 ' + (x.t.transfer_date || '-') + ' — '
-        + _mrBranchName(_mrTeacherBranch(d, x.t.from_teacher && x.t.from_teacher.id))
+        + _mrBranchName(_mrRecBranch(d, x.t, 'from'))
         + ' ' + ((x.t.from_teacher || {}).name || '-') + ' T → ' + x.me.name + ' T';
     }).concat(xOut.map(function(x){
       return '· <b>' + x.s.name + '</b> (' + [x.s.school, x.s.grade].filter(Boolean).join(' ') + ') '
         + '퇴원 ' + (x.t.transfer_date || '-') + ' — ' + x.me.name + ' T → '
-        + _mrBranchName(_mrTeacherBranch(d, x.t.to_teacher && x.t.to_teacher.id))
+        + _mrBranchName(_mrRecBranch(d, x.t, 'to'))
         + ' ' + ((x.t.to_teacher || {}).name || '-') + ' T';
     }));
     return '<div style="padding:10px 14px;background:#FFFBEB;border-top:1.5px solid #FDE68A;font-size:11px;color:#92400E;line-height:1.7">'
@@ -22638,8 +22647,7 @@ function mrBuildTeacherDetailTable(results, d, bName) {
     /* 분원 간 이동은 상대 관 이름을 붙여 둔다 */
     var xlab = function(t, side){
       if(!_mrIsCrossBranch(d, t)) return '';
-      var other = side === 'in' ? (t.from_teacher || {}).id : (t.to_teacher || {}).id;
-      var nm = _mrBranchName(_mrTeacherBranch(d, other));
+      var nm = _mrBranchName(_mrRecBranch(d, t, side === 'in' ? 'from' : 'to'));
       return nm ? (side === 'in' ? ' \u2190' : ' \u2192') + nm : '';
     };
     var ib = badges(r.myIn.map(function(t){ return { name: ((t.student || {}).name || '-') + xlab(t, 'in') }; }), '#1d4ed8', '#dbeafe');
@@ -37507,6 +37515,7 @@ async function submitReEnrollFromAdd() {
         to_teacher_id: newT.id, to_teacher_name: newT.name || '',
         from_class_id: u.class_id || null, from_class_name: fromCls ? (fromCls.name || '') : '',
         to_class_id: classId, to_class_name: cls.name || '',
+        from_branch_id: oldT.branch_id || null, to_branch_id: newT.branch_id || null,   /* 당시 분원 (2026-12-22) */
         changed_date: enrolled,
         reason: '재입학 — 이전 담당 ' + (oldT.name || '-') + 'T → ' + (newT.name || '') + 'T · 메모: ' + memo
       });
@@ -38139,6 +38148,7 @@ async function reEnrollAssignSave(studentId, dateVal, oldTeacherName, fromClassI
         to_teacher_id: teacherId, to_teacher_name: newT.name || '',
         from_class_id: fromClassId || null, from_class_name: fromCls ? (fromCls.name || '') : '',
         to_class_id: classId, to_class_name: (cls && cls.name) || '',
+        to_branch_id: newT.branch_id || null,   /* 당시 분원 (2026-12-22) — 이전 담당은 퇴사라 분원 없음 */
         changed_date: dateVal,
         reason: '재입학 — 이전 담당' + (oldTeacherName ? '(' + oldTeacherName + ')' : '') + ' 퇴사로 담당 변경'
       });
@@ -38571,6 +38581,7 @@ async function submitTransfer() {
       await db.from('transfer_requests').insert({
         student_id: t.id, from_teacher_id: currentUser.id, to_teacher_id: toTeacherId,
         to_class_id: toClassId, from_class_id: stuData.class_id || null, note: note || null, transfer_date: transferDate,
+        from_branch_id: currentUser.branch_id || null, to_branch_id: toTeacher?.branch_id || null,   /* 당시 분원 (2026-12-22) — 월별 수강인원 분원 간 이동 판정 */
         status: 'done', responded_at: new Date().toISOString(), notified: false
       });
 
@@ -38585,6 +38596,7 @@ async function submitTransfer() {
         to_teacher_id: toTeacherId, to_teacher_name: toTeacherName,
         from_class_id: stuData.class_id || null, from_class_name: fromCls?.name || '',
         to_class_id: toClassId, to_class_name: toCls?.name || '',
+        from_branch_id: currentUser.branch_id || null, to_branch_id: toTeacher?.branch_id || null,   /* 당시 분원 (2026-12-22) */
         changed_date: transferDate, reason: note || '전반'
       });
       success++;
@@ -39421,6 +39433,7 @@ async function maLogTransfer(stu, toTeacherId, toClassId, date) {
     const { error: te } = await db.from('transfer_requests').insert({
       student_id: stu.id, from_teacher_id: stu.teacher_id, to_teacher_id: toTeacherId,
       to_class_id: toClassId, from_class_id: stu.class_id || null, note: '관리자(마스터) 반 변경',
+      from_branch_id: fromT.branch_id || null, to_branch_id: toT.branch_id || null,   /* 당시 분원 (2026-12-22) */
       transfer_date: date, status: 'done', responded_at: new Date().toISOString(), notified: false
     });
     if (te) throw te;
@@ -39431,6 +39444,7 @@ async function maLogTransfer(stu, toTeacherId, toClassId, date) {
     to_teacher_id: toTeacherId, to_teacher_name: toT.name || '',
     from_class_id: stu.class_id || null, from_class_name: fromC.name || '',
     to_class_id: toClassId, to_class_name: toC.name || '',
+    from_branch_id: fromT.branch_id || null, to_branch_id: toT.branch_id || null,   /* 당시 분원 (2026-12-22) */
     changed_date: date, reason: '관리자(마스터) 반 변경'
   });
   if (he) throw he;
