@@ -23774,7 +23774,7 @@ async function mnrLoad(){
     var dayData = _mnrCheckData[s.id] || {};
     Object.keys(dayData).forEach(function(k){
       var c = dayData[k];
-      if(c.is_completed===true){ totalDone++; if(c.score){ totalScore+=c.score; scoreCount++; } }
+      if(c.is_completed===true){ totalDone++; if(c.score){ totalScore+=mncScorePct(c); scoreCount++; } }
       if(c.is_completed===false) totalUndone++;
     });
   });
@@ -23879,11 +23879,11 @@ function mnrBuildCardHTML(dates, forImage){
         var cb,cc,ct;
         if(!c){ if(npHoldIn(window._mnrHolds, s.id, d)){ cb='#e5e7eb'; cc='#6b7280'; ct='보류'; } else { cb='transparent'; cc='#cbd5e1'; ct='-'; } }
         else if(c.score!=null){
-          var sc=parseInt(c.score);
+          var sc=mncScorePct(c);
           if(sc>=90){cb='#f0fdf4';cc='#15803d';}
           else if(sc>=70){cb='#fefce8';cc='#a16207';}
           else{cb='#fff7ed';cc='#c2410c';}
-          ct=sc+'점'; scoreSum+=sc; scoreCnt++;
+          ct=mncScoreText(c); scoreSum+=sc; scoreCnt++;
         } else if(c.is_completed){ cb='#f0fdf4';cc='#15803d';ct='완료';scoreSum+=100;scoreCnt++; }
         else{ cb='#fff1f2';cc='#dc2626';ct='미학습'; }
         html+='<td style="padding:10px 8px;text-align:center;border-bottom:1px solid #f1f5f9;border-left:1px solid #f1f5f9;background:'+cb+'"><span style="font-size:14px;font-weight:700;color:'+cc+'">'+ct+'</span></td>';
@@ -23933,7 +23933,7 @@ function mnrBuildCompactHTML(dates){
       var text='', cellBg='', textColor='#94a3b8';
       if(!c){ if(npHoldIn(window._mnrHolds, s.id, d)){ text = '보류'; cellBg = '#e5e7eb'; textColor = '#6b7280'; } else { text = '-'; } }
       else if(c.score!==null && c.score!==undefined){
-        var sc=c.score; text=sc+'점'; scores.push(sc);
+        var sc=mncScorePct(c); text=mncScoreText(c); scores.push(sc);
         cellBg = sc>=70?'#f0fdf4':'#fffbeb'; textColor = sc>=70?'#16a34a':'#d97706';
       } else if(c.is_completed===true){ text='완료'; cellBg='#f0fdf4'; textColor='#16a34a'; }
       else if(c.is_completed===false){ cellBg='#fef2f2'; text='미학습'; textColor='#dc2626'; }
@@ -30408,6 +30408,9 @@ function mncOnBranchChange() {
 /* [초중등 N제 앱 → 체크 자동 반영] 그 주·그 학생들의 앱 제출(status submitted, 요일 단계)을 middle_naje_check 에 채운다(RPC mnc_sync_naje_app).
    날짜 = 부여 시작일(없으면 제출일)이 속한 주 일요일 + (요일-1), 값 = 완료 + 정답 개수, source='naje_app'.
    손 입력 칸(source null)은 건드리지 않는다. 실패해도 체크 표는 그대로 뜬다 */
+/* 점수 표시·판정 — 앱 자동 반영 칸(total 있음)은 '정답/문항' 으로 보이고, 통과 판정·평균은 100점 환산값으로 */
+function mncScorePct(c){ if (!c || c.score == null || c.score === '') return null; var sc = parseInt(c.score, 10); if (isNaN(sc)) return null; return c.total ? Math.round(sc / c.total * 100) : sc; }
+function mncScoreText(c){ if (!c || c.score == null || c.score === '') return ''; return c.total ? c.score + '/' + c.total : c.score + '점'; }
 async function mncSyncNajeApp(studentIds, dates) {
   try {
     if (!studentIds || !studentIds.length || !dates || !dates.length) return 0;
@@ -30532,6 +30535,7 @@ async function mncSaveAll() {
         created_by:   currentUser ? currentUser.id : null,
         source:       null,          /* 손으로 고친 칸 — 앱 자동 반영이 더는 덮지 않는다 */
         submission_id: null,
+        total:        (ch.total && score != null && score <= ch.total) ? ch.total : null,
         updated_at:   new Date().toISOString()
       });
     });
@@ -30782,7 +30786,7 @@ function mncRenderTable() {
             + '<input type="number" id="mnc-score-' + s.id + '-' + di + '" value="' + score + '" min="0" max="100" placeholder="—" '
             + 'class="mnc-score-inp" data-sid="' + s.id + '" data-di="' + di + '" data-date="' + d + '" '
             + 'oninput="mncMatrixScoreInput(this)" onkeydown="mncMatrixKeyDown(event,this)">'
-            + '<span style="font-size:10px;color:#9ca3af;flex-shrink:0">점</span>'
+            + '<span style="font-size:10px;color:#9ca3af;flex-shrink:0">' + (fromApp && saved.total ? '/' + saved.total : '점') + '</span>'
             + (fromApp ? '<span title="초중등 N제 앱 제출로 자동 반영(정답 개수). 고쳐서 저장하면 손 입력으로 바뀝니다" style="font-size:9px;font-weight:700;color:#1d4ed8;background:#dbeafe;border-radius:4px;padding:1px 3px;flex-shrink:0">앱</span>' : '')
             + '<button class="mnc-x-btn" id="mnc-x-' + s.id + '-' + di + '" '
             + 'data-sid="' + s.id + '" data-di="' + di + '" data-date="' + d + '" '
@@ -30983,8 +30987,10 @@ function mncHtmlEscape(str) {
 }
 
 /* ── 멘트 생성/복사 ─────────────────────────────────────── */
-function mncGenerateMent(studentName, dateStr, status, score, studentId) {
+function mncGenerateMent(studentName, dateStr, status, score, studentId, chk) {
   if (!status) return '';
+  var scorePct  = (chk && chk.total) ? Math.round(score / chk.total * 100) : score;   /* 앱 칸은 정답 개수 → 100점 환산으로 판정 */
+  var scoreText = (chk && chk.total) ? score + '/' + chk.total : score + '점';
   var dp = dateStr.split('-');
   var checkUTC = new Date(Date.UTC(parseInt(dp[0]), parseInt(dp[1])-1, parseInt(dp[2])));
   var DAYS7 = ['일','월','화','수','목','금','토'];
@@ -31005,7 +31011,7 @@ function mncGenerateMent(studentName, dateStr, status, score, studentId) {
       var c   = dataMap[d];
       if (!c) return dl + (npHoldOn(sid, d) ? ' : 보류' : ' : -');
       if (c.is_completed === false) return dl + ' : 미학습';
-      if (c.score !== null && c.score !== undefined) return dl + ' : ' + c.score + '점';
+      if (c.score !== null && c.score !== undefined) return dl + ' : ' + mncScoreText(c);
       return dl + ' : -';
     });
     return lines.join('\n');
@@ -31028,18 +31034,18 @@ function mncGenerateMent(studentName, dateStr, status, score, studentId) {
       + '━━━━━━━━━━━━━━━━━━━━━━━\n'
       + '일일N제는 매일 공부하는 습관과 수학 실력 향상을 위한 프로그램입니다. 감사합니다.';
   }
-  if (score >= 70) {
+  if (scorePct >= 70) {
     return '안녕하세요 베스티안 수학학원입니다.\n'
       + studentName + ' 학생 ' + dayLabel + ' 일일N제 학습 결과입니다.\n\n'
       + '■ 학습일 _ ' + studyLabel + '\n'
-      + '■ 점수 _ ' + score + '점\n'
+      + '■ 점수 _ ' + scoreText + '\n'
       + cumBlock
       + '\n성실히 N제를 학습한 우리 학생에게 응원과 격려를 해주시면 감사드리겠습니다. 😊';
   }
   return '안녕하세요 베스티안 수학학원입니다.\n'
     + studentName + ' 학생 ' + dayLabel + ' 일일N제 학습 결과입니다.\n\n'
     + '■ 학습일 _ ' + studyLabel + '\n'
-    + '■ 점수 _ ' + score + '점\n'
+    + '■ 점수 _ ' + scoreText + '\n'
     + cumBlock
     + '\n주 3회 70점 미만 시 수업일 여부와 관계없이 학원에 등원하여 N제를 마무리해야 합니다.';
 }
@@ -31082,7 +31088,7 @@ function mncImageHtml(s, dateStr){
     if(d > dateStr) return { kind:'fut' };
     if(!c) return { kind:'none' };
     if(c.is_completed === false) return { kind:'no' };
-    if(c.score != null && c.score !== '') { var sc = parseInt(c.score, 10); return { kind: sc >= 70 ? 'ok' : 'lo', score: sc }; }
+    if(c.score != null && c.score !== '') { var sc = mncScorePct(c); return { kind: sc >= 70 ? 'ok' : 'lo', score: sc, text: mncScoreText(c) }; }
     if(c.is_completed === true) return { kind:'ok', score:null };   /* 점수 없이 완료 */
     return { kind:'none' };
   }
@@ -31097,7 +31103,7 @@ function mncImageHtml(s, dateStr){
   var k1, k2;
   if(today.kind === 'no'){ k1 = '<div class="box no"><div class="v">미학습</div><div class="l">' + dayL + '</div></div>'; k2 = '<div class="box"><div class="v" style="color:#94a3b8">-</div><div class="l">기준 70점</div></div>'; }
   else if(today.kind === 'ok' || today.kind === 'lo'){
-    k1 = '<div class="box ' + today.kind + '"><div class="v">' + (today.score == null ? '완료' : today.score + '점') + '</div><div class="l">' + dayL + ' 점수</div></div>';
+    k1 = '<div class="box ' + today.kind + '"><div class="v">' + (today.score == null ? '완료' : today.text) + '</div><div class="l">' + dayL + ' 점수</div></div>';
     k2 = '<div class="box"><div class="v" style="color:' + (today.kind === 'ok' ? '#15803d' : '#c2410c') + '">' + (today.kind === 'ok' ? '통과' : '미통과') + '</div><div class="l">기준 70점</div></div>';
   } else { k1 = '<div class="box"><div class="v" style="color:#94a3b8">' + (today.kind === 'hold' ? '보류' : '-') + '</div><div class="l">' + dayL + '</div></div>'; k2 = '<div class="box"><div class="v" style="color:#94a3b8">-</div><div class="l">기준 70점</div></div>'; }
   var k3 = '<div class="box ' + (low >= 3 ? 'no' : low ? 'lo' : '') + '"><div class="v">' + low + '<span style="font-size:16px;color:#9a3412"> / 3</span></div><div class="l">이번 주 70점 미만</div></div>';
@@ -31110,7 +31116,7 @@ function mncImageHtml(s, dateStr){
     else if(j.kind === 'hold'){ r1 += '<td class="hold' + f + '">보류</td>'; r2 += '<td class="sub">-</td>'; }
     else if(j.kind === 'none'){ r1 += '<td class="none' + f + '">-</td>'; r2 += '<td class="sub">-</td>'; }
     else if(j.kind === 'no'){ r1 += '<td class="no' + f + '">미학습</td>'; r2 += '<td class="sub">-</td>'; }
-    else { r1 += '<td class="' + j.kind + f + '">' + (j.score == null ? '완료' : j.score + '점') + '</td>'; r2 += '<td class="sub' + (j.kind === 'lo' ? ' lo' : '') + '">' + (j.kind === 'ok' ? '통과' : '미통과') + '</td>'; }
+    else { r1 += '<td class="' + j.kind + f + '">' + (j.score == null ? '완료' : j.text) + '</td>'; r2 += '<td class="sub' + (j.kind === 'lo' ? ' lo' : '') + '">' + (j.kind === 'ok' ? '통과' : '미통과') + '</td>'; }
   });
   var wk = '<div class="wk"><h3>이번 주 누적 결과 · ' + mdw(week[0]) + ' ~ ' + mdw(week[4]) + '</h3><table><thead><tr>' + th + '<th class="avg">평균</th></tr></thead><tbody><tr>' + r1
     + '<td class="avg">' + (avg == null ? '-' : avg + '점') + '</td></tr><tr>' + r2 + '<td class="sub"></td></tr></tbody></table></div>';
@@ -31119,8 +31125,8 @@ function mncImageHtml(s, dateStr){
   /* 멘트 — 기존 문구 3종 */
   var msg, warn = false;
   if(today.kind === 'no'){ warn = true; msg = nm + ' 학생 ' + dayL + ' 일일N제 학습이 진행되지 않았습니다. 학습은 진행했으나 스터디큐에 미입력한 경우 확인하여 입력해 주시기 바랍니다.'; }
-  else if(today.kind === 'lo'){ warn = true; msg = nm + ' 학생 ' + dayL + ' 일일N제 학습 결과는 ' + today.score + '점입니다. 주 3회 70점 미만 시 수업일 여부와 관계없이 학원에 등원하여 N제를 마무리해야 합니다.'; }
-  else if(today.kind === 'ok'){ msg = nm + ' 학생 ' + dayL + ' 일일N제 ' + (today.score == null ? '학습을 완료했습니다.' : '학습 결과는 ' + today.score + '점으로 통과했습니다.') + ' 성실히 N제를 학습한 우리 학생에게 응원과 격려를 해주시면 감사드리겠습니다. 😊'; }
+  else if(today.kind === 'lo'){ warn = true; msg = nm + ' 학생 ' + dayL + ' 일일N제 학습 결과는 ' + today.text + '입니다. 주 3회 70점 미만 시 수업일 여부와 관계없이 학원에 등원하여 N제를 마무리해야 합니다.'; }
+  else if(today.kind === 'ok'){ msg = nm + ' 학생 ' + dayL + ' 일일N제 ' + (today.score == null ? '학습을 완료했습니다.' : '학습 결과는 ' + today.text + '으로 통과했습니다.') + ' 성실히 N제를 학습한 우리 학생에게 응원과 격려를 해주시면 감사드리겠습니다. 😊'; }
   else if(today.kind === 'hold'){ msg = nm + ' 학생 ' + dayL + ' 일일N제는 체크 보류 기간입니다.'; }
   else { msg = nm + ' 학생 ' + dayL + ' 일일N제 결과가 아직 입력되지 않았습니다.'; }
   var rule = warn ? '<div class="rule"><b>일일N제 운영 기준</b>1. 주 3회 70점 미만 시 학원에 등원하여 일일N제를 완료해야 합니다. &nbsp;2. 레벨 문제로 불통과 시 담당 선생님과 상의 후 레벨을 변경합니다. &nbsp;3. 2회 연속 불통과 시 경고 &nbsp;4. 경고 2회 시 퇴원</div>' : '';
@@ -31180,7 +31186,7 @@ function mncCopyMent(studentId) {
   }
   if (!status) { alert('학습 결과가 입력된 날짜가 없습니다.'); return; }
 
-  var ment = mncGenerateMent(s.name, targetDate, status, saved.score || 0, studentId);
+  var ment = mncGenerateMent(s.name, targetDate, status, saved.score || 0, studentId, saved);
   if (!ment) return;
   copyTextSync(ment);
 
@@ -31217,7 +31223,7 @@ function mncCopyAllMents() {
       }
     }
     if (!status) return;
-    var ment = mncGenerateMent(s.name, targetDate, status, saved.score || 0, s.id);
+    var ment = mncGenerateMent(s.name, targetDate, status, saved.score || 0, s.id, saved);
     if (ment) all.push('【' + s.name + '】\n' + ment);
   });
   if (!all.length) { alert('입력된 멘트가 없습니다.'); return; }
@@ -31458,11 +31464,11 @@ async function mncGenerateSummaryImage() {
             } else if (!c) {
               cb = 'transparent'; cc = '#cbd5e1'; ct = '-';
             } else if (c.score != null) {
-              var sc = parseInt(c.score);
+              var sc = mncScorePct(c);
               if (sc >= 90)      { cb = '#f0fdf4'; cc = '#15803d'; }
               else if (sc >= 70) { cb = '#fefce8'; cc = '#a16207'; }
               else               { cb = '#fff7ed'; cc = '#c2410c'; }
-              ct = sc + '점'; scoreSum += sc; scoreCnt++;
+              ct = mncScoreText(c); scoreSum += sc; scoreCnt++;
             } else if (c.is_completed) {
               cb = '#f0fdf4'; cc = '#15803d'; ct = '완료'; scoreSum += 100; scoreCnt++;
             } else {
