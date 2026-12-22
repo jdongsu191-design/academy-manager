@@ -3078,6 +3078,11 @@
                 <button onclick="filterAdminNaje('고1')" id="admin-naje-filter-고1" class="btn btn-sm">고1</button>
                 <button onclick="filterAdminNaje('고2')" id="admin-naje-filter-고2" class="btn btn-sm">고2</button>
                 <button onclick="filterAdminNaje('고3')" id="admin-naje-filter-고3" class="btn btn-sm">고3</button>
+                <button onclick="filterAdminNaje('초5')" id="admin-naje-filter-초5" class="btn btn-sm">초5</button>
+                <button onclick="filterAdminNaje('초6')" id="admin-naje-filter-초6" class="btn btn-sm">초6</button>
+                <button onclick="filterAdminNaje('중1')" id="admin-naje-filter-중1" class="btn btn-sm">중1</button>
+                <button onclick="filterAdminNaje('중2')" id="admin-naje-filter-중2" class="btn btn-sm">중2</button>
+                <button onclick="filterAdminNaje('중3')" id="admin-naje-filter-중3" class="btn btn-sm">중3</button>
               </div>
               <div id="admin-naje-set-list"><div class="loading"><div class="spinner"></div>불러오는 중...</div></div>
             </div>
@@ -23159,9 +23164,31 @@ async function loadNajeSets(){
     </div>`).join('');
 }
 
+/* [초중등 N제 목록 2026-12-22] 학년 폴더는 과정별(고등 고1~고3 / 초중등 초5~중3) — 폴더 보기 맨 위 토글로 고른다(브라우저 기억).
+   폴더 조작(등록·새 폴더·이름 변경·삭제·이동)의 '학년 폴더인가' 판정은 8개 학년 전부 허용(NAJE_ALL_GRADES). 선생님·관리자 공용 */
+var NAJE_LIST_GRADES = { high:['고1','고2','고3'], mid:['초5','초6','중1','중2','중3'] };
+var NAJE_ALL_GRADES = NAJE_LIST_GRADES.high.concat(NAJE_LIST_GRADES.mid);
+var _najeListCourse = (function(){ try { return localStorage.getItem('bmaps_naje_list_course') === 'mid' ? 'mid' : 'high'; } catch(e){ return 'high'; } })();
+function najeListCourseSet(ns, course){
+  _najeListCourse = course === 'mid' ? 'mid' : 'high';
+  try { localStorage.setItem('bmaps_naje_list_course', _najeListCourse); } catch(e){}
+  if(ns === 'adminNaje'){ _adminNajeFolderSelected = null; _adminNajeSubfolderSelected = null; renderAdminNajeFolderView(); }
+  else { _najeFolderSelected = null; _najeSubfolderSelected = null; renderNajeFolderView(); }
+}
+/* 레벨 0 학년별 건수: 전체 = 이 과정 학년의 합, 기타 = 어느 과정에도 없는 학년 */
+function najeGradeCounts(rows){
+  var gs = NAJE_LIST_GRADES[_najeListCourse], counts = { '전체': 0 };
+  gs.forEach(function(g){ counts[g] = 0; }); counts['기타'] = 0;
+  (rows||[]).forEach(function(r){
+    var g = r.target_grade || '';
+    if(gs.includes(g)){ counts[g]++; counts['전체']++; }
+    else if(!NAJE_ALL_GRADES.includes(g)) counts['기타']++;
+  });
+  return counts;
+}
 function filterTeacherNaje(grade){
   _teacherNajeFilter = grade;
-  ['all','고1','고2','고3','초5','초6','중1','중2','중3'].forEach(function(g){
+  ['all'].concat(NAJE_ALL_GRADES).forEach(function(g){
     var btn = document.getElementById('teacher-naje-filter-'+(g||'all'));
     if(!btn) return;
     var active = (g===grade)||(g==='all'&&!grade);
@@ -23219,12 +23246,7 @@ async function renderNajeFolderView(){
     try {
       var { data, error } = await db.from('naje_sets').select('target_grade');
       if(error) throw error;
-      var counts = { '전체': (data||[]).length, '고1': 0, '고2': 0, '고3': 0, '기타': 0 };
-      (data||[]).forEach(function(r){
-        var g = r.target_grade || '';
-        if(counts.hasOwnProperty(g)) counts[g]++;
-        else counts['기타']++;
-      });
+      var counts = najeGradeCounts(data);   /* [초중등] 과정별 학년 */
       grid.innerHTML = najeBuildFolderGrid(counts, 'naje');
     } catch(e){
       grid.innerHTML = '<div class="empty-state"><p>폴더를 불러올 수 없습니다</p></div>';
@@ -23234,7 +23256,7 @@ async function renderNajeFolderView(){
 
   // \u2500\u2500 레벨 1: 학년 내 하위 폴더 목록 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
   // 단, '전체'/'기타'는 하위 폴더 없이 바로 N제 목록
-  if(_najeSubfolderSelected === null && ['고1','고2','고3'].includes(_najeFolderSelected)){
+  if(_najeSubfolderSelected === null && NAJE_ALL_GRADES.includes(_najeFolderSelected)){
     if(crumb) crumb.style.display = 'block';
     if(current) current.innerHTML = '\uD83D\uDDC2 ' + _najeFolderSelected;
     grid.innerHTML = '<div class="loading"><div class="spinner"></div>불러오는 중...</div>';
@@ -23249,6 +23271,11 @@ async function renderNajeFolderView(){
         var k = r.folder_name || '__none__';
         folderCounts[k] = (folderCounts[k] || 0) + 1;
       });
+      /* [초중등 2026-12-22] nje.html 에서 만든 빈 폴더(N제 0개)도 보이게 — 관리자 폴더 보기와 같은 합집합 */
+      try {
+        var { data: regFolders } = await db.from('naje_folders').select('name').eq('target_grade', _najeFolderSelected);
+        (regFolders||[]).forEach(function(rf){ if(rf.name && !(rf.name in folderCounts)) folderCounts[rf.name] = 0; });
+      } catch(regErr){ console.warn('[naje_folders 로드 실패]', regErr); }
       grid.innerHTML = najeBuildSubfolderGrid(folderCounts);
     } catch(e) {
       grid.innerHTML = '<div class="empty-state"><p>불러오기 실패</p></div>';
@@ -23273,6 +23300,7 @@ async function renderNajeFolderView(){
   grid.innerHTML = '<div class="loading"><div class="spinner"></div>불러오는 중...</div>';
   try {
     var q2 = db.from('naje_sets').select('*, naje_problems(count)');
+    if(_najeFolderSelected === '전체') q2 = q2.in('target_grade', NAJE_LIST_GRADES[_najeListCourse]);   /* [초중등] 과정 안의 전체 */
     if(!isAggTeacher){
       q2 = q2.eq('target_grade', _najeFolderSelected);
       if(_najeSubfolderSelected === '__none__'){
@@ -23285,7 +23313,7 @@ async function renderNajeFolderView(){
     if(e2){ grid.innerHTML = '<div class="empty-state"><p>불러오기 실패</p></div>'; return; }
     var rows2 = d2 || [];
     if(_najeFolderSelected === '기타'){
-      rows2 = rows2.filter(function(r){ var g=r.target_grade||''; return !['고1','고2','고3'].includes(g); });
+      rows2 = rows2.filter(function(r){ var g=r.target_grade||''; return !NAJE_ALL_GRADES.includes(g); });
     }
     if(!rows2.length){
       grid.innerHTML = '<div class="empty-state"><div class="ei">\uD83D\uDCC4</div><p>이 폴더에 등록된 N제가 없습니다</p></div>';
@@ -23300,19 +23328,29 @@ async function renderNajeFolderView(){
 
 function najeBuildFolderGrid(counts, ns){
   // ns: 'naje' (선생님) | 'adminNaje' (관리자)
-  var order = ['전체','고1','고2','고3','기타'];
+  var order = ['전체'].concat(NAJE_LIST_GRADES[_najeListCourse], ['기타']);   /* [초중등 2026-12-22] 과정별 학년 */
   var colors = {
     '전체': {bg:'#eff6ff', border:'#bfdbfe', text:'#1d4ed8'},
     '고1':  {bg:'#f0fdf4', border:'#bbf7d0', text:'#15803d'},
     '고2':  {bg:'#fef3c7', border:'#fcd34d', text:'#b45309'},
     '고3':  {bg:'#fee2e2', border:'#fca5a5', text:'#b91c1c'},
+    '초5':  {bg:'#fdf2f8', border:'#f9a8d4', text:'#be185d'},
+    '초6':  {bg:'#fff7ed', border:'#fdba74', text:'#c2410c'},
+    '중1':  {bg:'#f0fdf4', border:'#bbf7d0', text:'#15803d'},
+    '중2':  {bg:'#fef3c7', border:'#fcd34d', text:'#b45309'},
+    '중3':  {bg:'#fee2e2', border:'#fca5a5', text:'#b91c1c'},
     '기타': {bg:'#f3f4f6', border:'#d1d5db', text:'#4b5563'}
   };
   var clickFn = ns === 'adminNaje' ? 'adminNajeSelectFolder' : 'najeSelectFolder';
+  var toggle = '<div style="display:flex;gap:6px;align-items:center;margin-bottom:12px;flex-wrap:wrap"><span style="font-size:11px;color:#9ca3af;font-weight:600">과정</span>'
+    + [['high','🎓 고등 (고1~고3)'],['mid','🧒 초중등 (초5~중3)']].map(function(t){
+        var on = t[0] === _najeListCourse;
+        return '<button type="button" onclick="najeListCourseSet(\'' + ns + '\',\'' + t[0] + '\')" style="padding:5px 12px;border:1.5px solid ' + (on ? '#1e40af' : '#dbeafe') + ';border-radius:8px;background:' + (on ? '#1e40af' : '#fff') + ';color:' + (on ? '#fff' : '#1e40af') + ';font-size:11px;font-weight:700;cursor:pointer">' + t[1] + '</button>';
+      }).join('') + '</div>';
   var cards = order.map(function(g){
     var cnt = counts[g] || 0;
     if(g === '기타' && cnt === 0) return ''; // 기타 0개면 숨김
-    var c = colors[g];
+    var c = colors[g] || colors['기타'];
     return '<div onclick="'+clickFn+'(\''+g+'\')" '
       +'style="background:'+c.bg+';border:1.5px solid '+c.border+';border-radius:14px;padding:20px 16px;cursor:pointer;text-align:center;transition:all 0.15s ease;user-select:none" '
       +'onmouseover="this.style.transform=\'translateY(-2px)\';this.style.boxShadow=\'0 4px 12px rgba(0,0,0,0.08)\'" '
@@ -23322,7 +23360,7 @@ function najeBuildFolderGrid(counts, ns){
       +'<div style="font-size:11px;color:#6b7280;font-weight:600">'+cnt+'건</div>'
       +'</div>';
   }).filter(Boolean).join('');
-  return '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px">'+cards+'</div>';
+  return toggle + '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px">'+cards+'</div>';
 }
 
 function najeBuildSubfolderGrid(folderCounts){
@@ -27033,7 +27071,7 @@ function adminNajeOnFolderSelectChange(){
 
 function filterAdminNaje(grade){
   _adminNajeFilter = grade;
-  ['all','고1','고2','고3'].forEach(function(g){
+  ['all'].concat(NAJE_ALL_GRADES).forEach(function(g){
     var btn = document.getElementById('admin-naje-filter-'+(g||'all'));
     if(!btn) return;
     var active = (g===grade)||(g==='all'&&!grade);
@@ -27095,12 +27133,7 @@ async function renderAdminNajeFolderView(){
     try {
       var { data, error } = await db.from('naje_sets').select('target_grade');
       if(error) throw error;
-      var counts = { '전체': (data||[]).length, '고1': 0, '고2': 0, '고3': 0, '기타': 0 };
-      (data||[]).forEach(function(r){
-        var g = r.target_grade || '';
-        if(counts.hasOwnProperty(g)) counts[g]++;
-        else counts['기타']++;
-      });
+      var counts = najeGradeCounts(data);   /* [초중등] 과정별 학년 */
       grid.innerHTML = najeBuildFolderGrid(counts, 'adminNaje');
     } catch(e){
       grid.innerHTML = '<div class="empty-state"><p>폴더를 불러올 수 없습니다</p></div>';
@@ -27110,7 +27143,7 @@ async function renderAdminNajeFolderView(){
 
   // \u2500\u2500 레벨 1: 학년 선택 후 - 하위 폴더 목록 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
   // 단, '전체'/'기타'는 하위 폴더 계층 없이 바로 N제 목록 표시 (일관성 & 단순화)
-  if(_adminNajeSubfolderSelected === null && ['고1','고2','고3'].includes(_adminNajeFolderSelected)){
+  if(_adminNajeSubfolderSelected === null && NAJE_ALL_GRADES.includes(_adminNajeFolderSelected)){
     if(crumb) crumb.style.display = 'flex';
     if(current) current.innerHTML = '\uD83D\uDDC2 ' + _adminNajeFolderSelected;
     // [이 학년에 등록] 버튼은 실제 학년 폴더(고1/고2/고3)일 때만 표시
@@ -27163,7 +27196,7 @@ async function renderAdminNajeFolderView(){
   }
   // 레벨 2에서는 [폴더 이름 변경] 버튼 + [이 폴더에 등록] 버튼
   if(inlineBtn){
-    var gradeOk = ['고1','고2','고3'].includes(_adminNajeFolderSelected);
+    var gradeOk = NAJE_ALL_GRADES.includes(_adminNajeFolderSelected);
     var isActualFolder = _adminNajeSubfolderSelected !== '__none__' && _adminNajeSubfolderSelected !== null;
     inlineBtn.style.display = gradeOk ? 'block' : 'none';
     inlineBtn.textContent = '\u2795 이 폴더에 등록';
@@ -27178,7 +27211,7 @@ async function renderAdminNajeFolderView(){
   var renameBtnId = 'admin-naje-subfolder-rename-btn';
   var renameBtn = document.getElementById(renameBtnId);
   if(renameBtn) renameBtn.remove();
-  if(!isAggregateGrade && _adminNajeSubfolderSelected && _adminNajeSubfolderSelected !== '__none__' && ['고1','고2','고3'].includes(_adminNajeFolderSelected)){
+  if(!isAggregateGrade && _adminNajeSubfolderSelected && _adminNajeSubfolderSelected !== '__none__' && NAJE_ALL_GRADES.includes(_adminNajeFolderSelected)){
     var crumbEl = document.getElementById('admin-naje-folder-breadcrumb');
     if(crumbEl){
       var rb = document.createElement('button');
@@ -27202,6 +27235,7 @@ async function renderAdminNajeFolderView(){
   grid.innerHTML = '<div class="loading"><div class="spinner"></div>불러오는 중...</div>';
   try {
     var q2 = db.from('naje_sets').select('*, naje_problems(count)');
+    if(_adminNajeFolderSelected === '전체') q2 = q2.in('target_grade', NAJE_LIST_GRADES[_najeListCourse]);   /* [초중등] 과정 안의 전체 */
     if(!isAggregateGrade){
       q2 = q2.eq('target_grade', _adminNajeFolderSelected);
       if(_adminNajeSubfolderSelected === '__none__'){
@@ -27214,7 +27248,7 @@ async function renderAdminNajeFolderView(){
     if(e2){ grid.innerHTML = '<div class="empty-state"><p>불러오기 실패</p></div>'; return; }
     var rows2 = d2 || [];
     if(_adminNajeFolderSelected === '기타'){
-      rows2 = rows2.filter(function(r){ var g=r.target_grade||''; return !['고1','고2','고3'].includes(g); });
+      rows2 = rows2.filter(function(r){ var g=r.target_grade||''; return !NAJE_ALL_GRADES.includes(g); });
     }
     if(!rows2.length){
       grid.innerHTML = '<div class="empty-state"><div class="ei">\uD83D\uDCC4</div><p>이 폴더에 등록된 N제가 없습니다</p></div>';
@@ -27268,8 +27302,8 @@ function adminNajeBuildSubfolderGrid(folderCounts, grade){
     );
   }
 
-  // [+ 새 폴더 만들기] 카드 (학년이 고1/고2/고3일 때만)
-  if(['고1','고2','고3'].includes(grade)){
+  // [+ 새 폴더 만들기] 카드 (실제 학년 폴더일 때만 — 초5~중3 포함)
+  if(NAJE_ALL_GRADES.includes(grade)){
     cards.push(
       '<div onclick="adminNajeCreateNewSubfolder()" '
       +'style="background:#ecfdf5;border:1.5px dashed #6ee7b7;border-radius:14px;padding:20px 16px;cursor:pointer;text-align:center;transition:all 0.15s ease;user-select:none" '
@@ -27291,7 +27325,7 @@ function adminNajeBuildSubfolderGrid(folderCounts, grade){
 // "새 폴더 만들기" 클릭 \u2192 등록 탭으로 이동하면서 학년+폴더 입력 유도
 async function adminNajeCreateNewSubfolder(){
   var grade = _adminNajeFolderSelected;
-  if(!['고1','고2','고3'].includes(grade)){ alert('학년 폴더에서만 가능합니다'); return; }
+  if(!NAJE_ALL_GRADES.includes(grade)){ alert('학년 폴더에서만 가능합니다'); return; }
   var folderName = prompt('새 폴더 이름을 입력하세요:');
   if(!folderName) return;
   folderName = folderName.trim();
@@ -27316,7 +27350,7 @@ async function adminNajeCreateNewSubfolder(){
 // [Step2a] 빈 폴더 삭제 (N제가 있으면 거부)
 async function adminNajeDeleteEmptyFolder(folderName){
   var grade = _adminNajeFolderSelected;
-  if(!['고1','고2','고3'].includes(grade)) return;
+  if(!NAJE_ALL_GRADES.includes(grade)) return;
   if(!folderName) return;
   try {
     var { data: sets } = await db.from('naje_sets').select('id').eq('target_grade', grade).eq('folder_name', folderName).limit(1);
@@ -27363,7 +27397,7 @@ function adminNajeFolderBack(){
 
 // 폴더 이름 일괄 변경 (해당 학년 + 폴더 내 모든 N제의 folder_name 업데이트)
 async function adminNajeRenameSubfolder(){
-  if(!['고1','고2','고3'].includes(_adminNajeFolderSelected)) return;
+  if(!NAJE_ALL_GRADES.includes(_adminNajeFolderSelected)) return;
   if(!_adminNajeSubfolderSelected || _adminNajeSubfolderSelected === '__none__') return;
 
   var oldName = _adminNajeSubfolderSelected;
@@ -27469,7 +27503,7 @@ function adminNajeSearchClear(){
 function adminNajeRegisterInFolder(){
   var grade = _adminNajeFolderSelected;
   // 특정 학년 폴더일 때만 prefill, '전체'/'기타'는 빈 값
-  var prefill = (grade && ['고1','고2','고3'].includes(grade)) ? grade : '';
+  var prefill = (grade && NAJE_ALL_GRADES.includes(grade)) ? grade : '';   /* nje.html 은 초5~중3 이면 초중등 탭으로 연다 */
   window.open('/nje.html?grade=' + encodeURIComponent(prefill), '_blank');
 }
 
@@ -27517,7 +27551,7 @@ function adminNajeBuildSetListCards(rows){
     var safeTitle = (s.title||'').replace(/'/g,"\\'");
     var safeDesc = (s.description||'').replace(/'/g,"\\'");
     var checked = _adminNajeSelectedIds.has(s.id) ? 'checked' : '';
-    var canMove = ['고1','고2','고3'].includes(s.target_grade || '');
+    var canMove = NAJE_ALL_GRADES.includes(s.target_grade || '');
     return '<div class="card" style="margin-bottom:10px;">'
       + '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">'
       + '<div style="display:flex;align-items:flex-start;gap:10px;flex:1;min-width:0">'
@@ -27714,7 +27748,7 @@ function adminNajeEnsureMoveModal(){
 
 async function adminNajeOpenMoveModal(setIds, grade, currentFolder){
   if(!setIds || !setIds.length) return;
-  if(!['고1','고2','고3'].includes(grade)){ alert('고1/고2/고3 학년의 N제만 폴더 이동 가능합니다.'); return; }
+  if(!NAJE_ALL_GRADES.includes(grade)){ alert('학년이 지정된 N제만 폴더 이동 가능합니다.'); return; }
   adminNajeEnsureMoveModal();
   _adminNajeMoveCtx = { setIds: setIds.slice(), grade: grade, currentFolder: (currentFolder||null), selected: undefined };
   var nameSet = {};
@@ -27820,8 +27854,8 @@ async function adminNajeBulkMove(){
       return;
     }
     var grade = Array.from(grades)[0];
-    if(!['고1','고2','고3'].includes(grade)){
-      alert('고1/고2/고3 학년의 N제만 폴더 이동 가능합니다.');
+    if(!NAJE_ALL_GRADES.includes(grade)){
+      alert('학년이 지정된 N제만 폴더 이동 가능합니다.');
       return;
     }
     adminNajeOpenMoveModal(setIds, grade, null);
@@ -27832,8 +27866,8 @@ async function adminNajeBulkMove(){
 
 // N제를 다른 폴더로 이동 (또는 폴더 제거)
 async function adminNajeMoveFolder(setId, grade, currentFolder){
-  if(!['고1','고2','고3'].includes(grade)){
-    alert('고1/고2/고3 학년의 N제만 폴더 이동 가능합니다.');
+  if(!NAJE_ALL_GRADES.includes(grade)){
+    alert('학년이 지정된 N제만 폴더 이동 가능합니다.');
     return;
   }
   adminNajeOpenMoveModal([setId], grade, (currentFolder||null));
