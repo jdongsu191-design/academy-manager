@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <title>청라관 주간 스케줄 조사</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="assets/cr-survey-rules.js?v=7"></script>
+<script src="assets/cr-survey-rules.js?v=8"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   button, input, select { font-family: inherit; }
@@ -83,7 +83,7 @@
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-window.SCHEDULE_VERSION = 'v1.3.2';
+window.SCHEDULE_VERSION = 'v1.4';
 var DAY_KO = ['', '월', '화', '수', '목', '금'];
 var _sv = { token: '', data: null, acadCount: {} };
 
@@ -131,7 +131,7 @@ async function svInit(){
     return;
   }
   _sv.data = d;
-  sub.innerHTML = '<b>' + esc(d.student.name) + '</b> 학생 (' + esc([d.student.school, d.student.grade].filter(Boolean).join(' ')) + ')<br>월~금 청라관에 오는 시간과 점심·타학원 시간을 적어 주세요.';
+  sub.innerHTML = '<b>' + esc(d.student.name) + '</b> 학생 (' + esc([d.student.school, d.student.grade].filter(Boolean).join(' ')) + ')<br>월~금 청라관에 오는 시간과 타학원 시간을 적어 주세요.<br>점심시간은 <b>12:00~13:00</b> 으로 정해져 있어요.';
   if (d.can_edit) svRenderForm(d.answers || {}, d.status === 'reopened');
   else svRenderReadOnly(d);
 }
@@ -149,7 +149,6 @@ function svRenderForm(ans, reopened){
       + '<div class="cpd" id="cpd-' + d + '"><span>어느 요일과 같게 할까요?</span>' + [1,2,3,4,5].filter(function(x){ return x !== d; }).map(function(x){ return '<button data-d="' + x + '" onclick="svCopy(' + d + ',' + x + ')">' + DAY_KO[x] + '</button>'; }).join('') + '</div></div>'
       + '<div id="body-' + d + '">'
       + '<div class="row"><div class="lb">등원</div><div class="tr">' + tmInput('id="in-' + d + '"' + tmAttrs(d), a['in']) + '</div></div>'
-      + '<div class="row"><div class="lb">점심<small>안 먹으면 비움</small></div><div><div class="tr">' + tmInput('id="lu-a-' + d + '"' + tmAttrs(d), a.lunch ? a.lunch[0] : '') + '<span class="til">~</span>' + tmInput('id="lu-b-' + d + '"' + tmAttrs(d), a.lunch ? a.lunch[1] : '') + '</div></div></div>'
       + '<div class="row" style="align-items:start"><div class="lb" style="padding-top:8px">타학원<small>과목까지</small></div><div><div id="acad-' + d + '"></div><button class="add" onclick="svAcadAdd(' + d + ')">＋ 타학원 추가</button></div></div>'
       + '<div class="row"><div class="lb">하원</div><div><div class="tr">' + tmInput('id="out-' + d + '"' + tmAttrs(d), a.out_auto ? '' : a.out) + '</div><div class="auto" id="out-auto-' + d + '" style="display:none"></div></div></div>'
       + '<div class="sum" id="sum-' + d + '"></div><div class="err" id="err-' + d + '"></div>'
@@ -184,8 +183,6 @@ function svOff(d, silent){
 function svReadDay(d){
   if (el('off-' + d).checked) return { off: true };
   var o = { off: false, 'in': tmGet(el('in-' + d)), out: tmGet(el('out-' + d)) };
-  var la = tmGet(el('lu-a-' + d)), lb = tmGet(el('lu-b-' + d));
-  if (la || lb) o.lunch = [la, lb];
   o.acad = [];
   document.querySelectorAll('#acad-' + d + ' .acad').forEach(function(r){
     var a = tmGet(r.querySelector('.ac-a')), b = tmGet(r.querySelector('.ac-b')), s = (r.querySelector('.ac-s').value || '').trim();
@@ -219,7 +216,8 @@ function svSum(d){
   svRefreshDay(d);
   var o = svReadDay(d), e = o.off ? null : (document.querySelector('#card-' + d + ' .tm.bad') ? '시간은 9:30 처럼 숫자로 적어 주세요.' : CRS.check(o));
   el('err-' + d).textContent = e || '';
-  el('sum-' + d).textContent = (!o.off && !e) ? '청라관 공부 시간 약 ' + min2hm(CRS.minutes(o)) : '';
+  var lt = (!o.off && !e) ? CRS.lunchText(o) : '';
+  el('sum-' + d).textContent = (!o.off && !e) ? '청라관 공부 시간 약 ' + min2hm(CRS.minutes(o)) + (lt ? ' (점심 ' + lt + ' 제외)' : '') : '';
 }
 function svCopyMenu(d){
   var box = el('cpd-' + d), show = !box.classList.contains('show');
@@ -234,7 +232,6 @@ function svCopy(d, from){
   el('off-' + d).checked = !!src.off; svOff(d, true);
   if (src.off) { svSum(d); return; }
   tmSet(el('in-' + d), src['in']); tmSet(el('out-' + d), src.out);
-  tmSet(el('lu-a-' + d), src.lunch ? src.lunch[0] : ''); tmSet(el('lu-b-' + d), src.lunch ? src.lunch[1] : '');
   el('acad-' + d).innerHTML = ''; _sv.acadCount[d] = 0;
   (src.acad || []).forEach(function(x){ svAcadAdd(d, x); });
   svSum(d);
@@ -253,7 +250,7 @@ async function svSubmit(){
   if (firstErr) { el('card-' + firstErr).scrollIntoView({ behavior: 'smooth', block: 'center' }); el('foot-msg').textContent = DAY_KO[firstErr] + '요일 입력을 확인해 주세요.'; return; }
   if (!came) { el('foot-msg').textContent = '월~금 모두 안 오는 것으로 되어 있습니다. 확인해 주세요.'; return; }
   var lines = [];
-  for (var d2 = 1; d2 <= 5; d2++) { var a = answers[String(d2)]; lines.push(DAY_KO[d2] + ': ' + (a.off ? '안 옴' : a['in'] + '~' + a.out + (a.out_auto ? '(타학원 가면서 하원)' : '') + (a.lunch ? ' · 점심 ' + a.lunch[0] + '~' + a.lunch[1] : '') + (a.acad && a.acad.length ? ' · ' + a.acad.map(function(x){ return x.subject + ' ' + x.from + '~' + x.to + (x.back === true ? ' 복귀 ' + x.back_at : (x.back === false ? ' 미복귀' : '')); }).join(', ') : ''))); }
+  for (var d2 = 1; d2 <= 5; d2++) { var a = answers[String(d2)]; lines.push(DAY_KO[d2] + ': ' + (a.off ? '안 옴' : a['in'] + '~' + a.out + (a.out_auto ? '(타학원 가면서 하원)' : '') + (CRS.lunchText(a) ? ' · 점심 ' + CRS.lunchText(a) : '') + (a.acad && a.acad.length ? ' · ' + a.acad.map(function(x){ return x.subject + ' ' + x.from + '~' + x.to + (x.back === true ? ' 복귀 ' + x.back_at : (x.back === false ? ' 미복귀' : '')); }).join(', ') : ''))); }
   if (!confirm('이대로 제출할까요? 제출 후에는 직접 고칠 수 없습니다.\n\n' + lines.join('\n'))) return;
   var btn = el('btn-submit'); btn.disabled = true; btn.textContent = '제출 중...';
   try {
@@ -277,7 +274,7 @@ function svTable(ans){
   for (var d = 1; d <= 5; d++) {
     var a = ans[String(d)] || {};
     rows += '<tr><td class="d">' + DAY_KO[d] + '</td><td>' + (a.off ? '<span style="color:#94a3b8">안 옴</span>'
-      : '<b>' + esc(a['in']) + ' ~ ' + esc(a.out) + (a.out_auto ? ' <span style="color:#92400e;font-weight:500;font-size:11px">(타학원 가면서 하원)</span>' : '') + '</b>' + (a.lunch && a.lunch[0] ? '<br>점심 ' + esc(a.lunch[0]) + '~' + esc(a.lunch[1]) : '')
+      : '<b>' + esc(a['in']) + ' ~ ' + esc(a.out) + (a.out_auto ? ' <span style="color:#92400e;font-weight:500;font-size:11px">(타학원 가면서 하원)</span>' : '') + '</b>' + (CRS.lunchText(a) ? '<br>점심 ' + CRS.lunchText(a) + ' <span style="color:#94a3b8;font-size:11px">(고정)</span>' : '')
         + (a.acad || []).map(function(x){ return '<br>' + CRS.acadText(x, esc); }).join('')
         + '<br><span style="color:#0f766e;font-size:12px">공부 약 ' + min2hm(CRS.minutes(a)) + '</span>') + '</td></tr>';
   }
