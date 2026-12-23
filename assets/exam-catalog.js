@@ -160,7 +160,7 @@ function pubForm(e, bulk){
     + '<div style="flex:1"><label class="xc-chk"><input type="checkbox" id="xc-br-all" '+(allBr?'checked':'')+' onchange="xcBrAll(this.checked)"> <b>전 분원</b></label>'
     + '<div class="xc-brs" id="xc-brs" style="'+(allBr?'opacity:.45':'')+'">'+brs+'</div></div></div>'
     + '<div class="frow">'+(bulk?'<input type="checkbox" class="xc-ap" data-k="mentoring_only">':'')+'<label>참여 조건</label>'
-    + '<label class="xc-chk" style="white-space:nowrap"><input type="checkbox" id="xc-p-mentor" '+(e&&e.mentoring_only?'checked':'')+'> 멘토링(독서실) 참여 학생만</label>'
+    + '<label class="xc-chk"><input type="checkbox" id="xc-p-mentor" '+(e&&e.mentoring_only?'checked':'')+'> 멘토링(독서실) 참여 학생만</label>'
     + '<span class="hint">학생 본인 또는 연결된 독서실 계정이 현역이면 참여로 봄</span></div>'
     + (bulk ? '' : '<div class="frow"><label>제목</label><input class="inp" id="xc-p-title" value="'+esc(e.title)+'"></div>')
     + '<div class="hint" style="margin:4px 0 8px">학년·학교급은 시험지 정보(문항 편집 화면)에서 바꿉니다. 대상 = 베티 참여 학생 중 학년이 맞고 공개 분원에 속한 학생(멘토링만 켜면 그중 멘토링 참여자).</div>';
