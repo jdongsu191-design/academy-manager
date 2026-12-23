@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 베티 OMR [v2.10-jk]</title>
+<title>BMAPS · 베티 OMR [v2.11-close]</title>
 <script src="/assets/preview-as.js?v=1"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
@@ -318,7 +318,7 @@
 <body>
 <div class="bo-top">
   <span class="bo-title">📝 베티 OMR</span>
-  <span class="bo-ver" id="bo-ver">v2.10-jk</span>
+  <span class="bo-ver" id="bo-ver">v2.11-close</span>
   <span class="bo-who" id="bo-who"></span>
   <button class="bo-back" onclick="location.href='index.html'">← BMAPS</button>
 </div>
@@ -623,7 +623,7 @@ const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const { createClient } = supabase;
 const db = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-window.BETY_OMR_VERSION = 'v2.10-jk';
+window.BETY_OMR_VERSION = 'v2.11-close';
 console.log('BETY-OMR build:', window.BETY_OMR_VERSION);
 
 var _bo = { user:null, rounds:[], date:'', exam:null, questions:[], answers:{},
@@ -730,7 +730,7 @@ function boCandidates(rd){
 }
 function boExamLabel(e){
   if(e.subject === 'potential') return '포텐셜 ' + (e.level || '') + ' 답안';
-  if(!e.level) return (e.subject === 'english' ? '영어' : '국어') + (e.elective && e.elective !== '공통' ? (' · ' + e.elective) : '');      /* 국어·영어 시험지 */
+  if(!e.level) return e.title ? e.title : (e.subject === 'english' ? '영어' : '국어') + (e.elective && e.elective !== '공통' ? (' · ' + e.elective) : '');      /* 국어·영어 시험지 — 제목(예: 2026 3월 고1 학평(서울) 국어) */
   return e.level + (e.elective ? (' · ' + e.elective) : '');
 }
 
@@ -739,6 +739,10 @@ function boRoundLabel(rd){
   var ko = boImg(rd.subject);
   var no = (ko || rd.subject === 'potential') ? rd.round_no : (_bo.roundNo || {})[rd.session_date];
   var base = (no != null ? ((typeof no === 'number' ? no + '회차' : no) + ' · ') : '') + rd.session_date;   /* 과목은 위 탭이 말해 준다 */
+  if(ko && rd.exams && rd.exams.length && rd.exams[0].title){   /* 국어·영어: 시험 이름(과목·선택과목 뺀 앞부분)을 붙인다 */
+    var nm = String(rd.exams[0].title).replace(/\s(국어|영어)(\s.*)?$/, '');
+    if(nm && nm !== rd.exams[0].title) base += ' · ' + nm;
+  }
   var c = boCandidates(rd);
   if(c.mode === 'done') base += ' — ' + c.exam.score + '점';
   return base;
@@ -897,11 +901,14 @@ function boRoundDetail(){
     /* 응시 중에 새로고침하면 목록으로 돌아온다 — 다시 시작하는 게 아님을 알려 준다 */
     var _ing = (c.exam.status === 'in_progress');
     var _wait = boOpenWait(c.exam);
+    var _closed = boClosed(c.exam);
     det.innerHTML = '<div class="rd-box">' + boSubjChip(rd)
       + '<div class="rd-exam">' + boEsc(boExamLabel(c.exam)) + '</div>'
       + '<div class="rd-meta">' + (c.exam.question_count ? (c.exam.question_count + '문항 · ') : '') + c.exam.total_score + '점 만점'
         + (_ing ? ' · <b style="color:#b91c1c">응시 중</b>' : '') + '</div>'
-      + (_wait
+      + (_closed
+          ? '<button class="rd-go" disabled style="background:#e2e8f0;color:#64748b">⛔ 응시 마감 (' + boWhen(c.exam.closes_at) + ')</button>'
+          : _wait
           ? '<button class="rd-go" disabled style="background:#cbd5e1;color:#334155">⏰ ' + boWhen(c.exam.opens_at) + ' 오픈 예정</button>'
             + '<div class="rd-meta" style="margin-top:8px">오픈 시각이 되면 자동으로 응시 버튼이 나타납니다</div>'
           : '<button class="rd-go" onclick="boOpenExam(\''+c.exam.id+'\',\''+rd.session_date+'\',\''+(rd.subject||'bety')+'\')">'
@@ -914,13 +921,19 @@ function boRoundDetail(){
       + '<select class="rd-sel" id="rd-exam-sel" style="margin-bottom:12px">'
       + c.exams.map(function(e, j){
           return '<option value="'+j+'">' + boEsc(boExamLabel(e) + ' · ' + e.total_score + '점 만점'
-            + (boOpenWait(e) ? (' · ⏰ ' + boWhen(e.opens_at) + ' 오픈 예정') : '')) + '</option>';
+            + (boClosed(e) ? ' · ⛔ 마감' : boOpenWait(e) ? (' · ⏰ ' + boWhen(e.opens_at) + ' 오픈 예정') : '')) + '</option>';
         }).join('')
       + '</select>'
       + '<button class="rd-go" onclick="boPickFromSel(' + i + ')">응시하기</button>'
       + '</div>';
   }
   boOpenWatch();
+}
+/* 마감 지났나 — 아직 시작하지 않은 학생만 막는다(응시 중·제출은 그대로) */
+function boClosed(e){
+  if(!e || !e.closes_at || e.submitted || e.status === 'in_progress') return false;
+  var t = Date.parse(e.closes_at);
+  return !isNaN(t) && t < boNow();
 }
 /* 오픈 전인가 — 서버 시각(skew 보정) 기준. 응시 중·제출된 시험은 해당 없음 */
 function boOpenWait(e){
@@ -945,6 +958,7 @@ async function boPickFromSel(roundIdx){
   var rd = _bo.rounds[roundIdx]; if(!rd) return;
   var j = parseInt((document.getElementById('rd-exam-sel')||{}).value, 10);
   var e = (_bo.pickExams || [])[j]; if(!e) return;
+  if(boClosed(e)){ alert('응시 기간이 끝난 시험지입니다.'); return; }
   if(boOpenWait(e)){ alert('아직 응시 기간이 아닙니다.\n열리는 시각: ' + boWhen(e.opens_at)); return; }
   if(boImg(rd.subject)){ await boOpenExam(e.id, rd.session_date, rd.subject); return; }   /* 국어·영어는 선택과목 저장이 없다 */
   await boPickExam(e.id, rd.session_date, e.elective || '');
@@ -975,6 +989,7 @@ async function boOpenExam(examId, date, subject){
       alert(d.reason === 'not_eligible' ? '이 시험지의 응시 대상이 아닙니다.'
           : d.reason === 'no_exam'      ? '시험지가 없거나 아직 발행되지 않았습니다.'
           : d.reason === 'not_open'     ? ('아직 응시 기간이 아닙니다.' + (d.opens_at ? ('\n열리는 시각: ' + boWhen(d.opens_at)) : ''))
+          : d.reason === 'closed'       ? '응시 기간이 끝난 시험지입니다.'
           : '시험지를 불러올 수 없습니다.');
       return;
     }
@@ -1000,6 +1015,7 @@ async function boOpenKoExam(examId, date){
     if(!d.ok){
       alert(d.reason === 'not_eligible' ? '이 시험지의 응시 대상이 아닙니다.'
           : d.reason === 'no_exam'      ? '시험지가 없거나 아직 발행되지 않았습니다.'
+          : d.reason === 'closed'       ? '응시 기간이 끝난 시험지입니다.'
           : '시험지를 불러올 수 없습니다.');
       return;
     }
@@ -1246,6 +1262,7 @@ async function boStartExam(){
       alert(d.reason === 'not_open'
           ? ('아직 응시 기간이 아닙니다.' + (d.opens_at ? ('\n열리는 시각: ' + boWhen(d.opens_at)) : ''))
           : d.reason === 'not_eligible' ? '이 시험지의 응시 대상이 아닙니다.'
+          : d.reason === 'closed'       ? '응시 기간이 끝난 시험지입니다.'
           : '시험을 시작할 수 없습니다: ' + (d.reason || ''));
       return;
     }
