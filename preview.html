@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BMAPS · 학생 화면 미리보기 [v0.1]</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="assets/boot-retry.js?v=1"></script>
+<style>
+  :root { --bg:#0f172a; --bar:#1e293b; --line:#334155; --text:#e2e8f0; --sub:#94a3b8; --acc:#3b82f6; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; margin:0; }
+  body { background:var(--bg); color:var(--text); font-family:'Pretendard','Noto Sans KR',-apple-system,sans-serif; display:flex; flex-direction:column; overflow:hidden; }
+  .bar { background:var(--bar); border-bottom:1px solid var(--line); padding:8px 12px; display:flex; flex-wrap:wrap; gap:8px 10px; align-items:center; flex:0 0 auto; }
+  .bar .ttl { font-weight:800; font-size:15px; margin-right:6px; }
+  .bar .ver { font-size:11px; color:var(--sub); background:#0f172a; border:1px solid var(--line); border-radius:999px; padding:2px 8px; }
+  .grp { display:flex; align-items:center; gap:5px; }
+  .grp label { font-size:12px; color:var(--sub); white-space:nowrap; }
+  select, input[type=text] { background:#0f172a; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 8px; font-size:13px; font-family:inherit; max-width:280px; }
+  input[type=text] { width:260px; }
+  button { background:#0f172a; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; white-space:nowrap; }
+  button:hover { border-color:#64748b; }
+  button.on { background:var(--acc); border-color:var(--acc); color:#fff; }
+  button.pri { background:var(--acc); border-color:var(--acc); color:#fff; }
+  .sp { flex:1; }
+  .info { font-size:12px; color:var(--sub); }
+  .stage { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; padding:16px; position:relative; overflow:auto; }
+  .dev { position:relative; background:#111827; border-radius:40px; padding:14px; box-shadow:0 20px 60px rgba(0,0,0,.6), inset 0 0 0 2px #374151; transform-origin:center center; transition:transform .15s; }
+  .dev.tab { border-radius:28px; padding:18px; }
+  .dev .scr { background:#fff; border-radius:28px; overflow:hidden; position:relative; }
+  .dev.tab .scr { border-radius:14px; }
+  .dev iframe { border:0; display:block; background:#fff; }
+  .dev .notch { position:absolute; top:14px; left:50%; transform:translateX(-50%); width:120px; height:26px; background:#111827; border-radius:0 0 18px 18px; pointer-events:none; }
+  .dev.tab .notch, .dev.land .notch { display:none; }
+  .cap { position:absolute; left:50%; bottom:6px; transform:translateX(-50%); font-size:11px; color:var(--sub); white-space:nowrap; }
+  .toast { position:fixed; left:50%; bottom:28px; transform:translateX(-50%); background:#1e293b; border:1px solid var(--line); color:var(--text); padding:10px 14px; border-radius:10px; font-size:13px; box-shadow:0 8px 30px rgba(0,0,0,.5); display:none; max-width:min(92vw,560px); z-index:9; }
+  .block { position:fixed; inset:0; background:rgba(15,23,42,.92); display:none; align-items:center; justify-content:center; padding:20px; z-index:10; }
+  .block .box { background:#fff; color:#1e293b; border-radius:14px; padding:26px 24px; max-width:360px; width:100%; text-align:center; }
+  .block .box b { display:block; font-size:16px; margin-bottom:8px; }
+  .block .box p { font-size:13px; color:#64748b; line-height:1.6; margin:0 0 16px; }
+  .block .box button { background:#1e3a8a; border-color:#1e3a8a; color:#fff; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <span class="ttl">📱 학생 화면 미리보기</span><span class="ver">v0.1</span>
+  <div class="grp"><label>학생</label><select id="pv-student"><option value="">불러오는 중…</option></select></div>
+  <div class="grp"><label>페이지</label>
+    <select id="pv-page">
+      <option value="/">메인 (학생 화면)</option>
+      <option value="/bety-omr.html">베티·국어·영어 응시</option>
+      <option value="/lecture.html">강의 영상</option>
+      <option value="__custom">주소 직접 입력…</option>
+    </select>
+    <input type="text" id="pv-url" placeholder="/bety-omr.html?… (같은 도메인만)" style="display:none">
+  </div>
+  <div class="grp"><label>기기</label><select id="pv-device"></select></div>
+  <div class="grp">
+    <button id="pv-port" class="on" onclick="pvOrient('port')">세로</button>
+    <button id="pv-land" onclick="pvOrient('land')">가로</button>
+  </div>
+  <div class="grp">
+    <button id="pv-fit" class="on" onclick="pvScale('fit')">맞춤</button>
+    <button id="pv-100" onclick="pvScale('100')">100%</button>
+  </div>
+  <button class="pri" onclick="pvLoad(true)">▶ 적용</button>
+  <button onclick="pvReload()">↻ 새로고침</button>
+  <button onclick="pvBack()">← 뒤로</button>
+  <span class="sp"></span>
+  <span class="info" id="pv-info"></span>
+  <button onclick="window.close()">닫기</button>
+</div>
+<div class="stage" id="pv-stage">
+  <div class="dev" id="pv-dev">
+    <div class="scr"><iframe id="pv-frame" title="학생 화면" allow="clipboard-write; camera; microphone; fullscreen"></iframe></div>
+    <div class="notch"></div>
+  </div>
+  <div class="cap" id="pv-cap"></div>
+</div>
+<div class="toast" id="pv-toast"></div>
+<div class="block" id="pv-block"><div class="box"><b id="pv-block-t">관리자 전용</b><p id="pv-block-m"></p><button onclick="location.href='/'">← BMAPS로 이동</button></div></div>
+
+<script>
+/* ─────────────────────────────────────────────────────────────────────────────
+   학생 화면 미리보기 (2026-12-23) — 관리자가 PC 에서 폰·태블릿 크기로 학생 페이지를 테스트 계정 시점으로 본다.
+   · iframe 주소에 ?preview_as=<학생id> → 학생 페이지에 실린 assets/preview-as.js 가 이 탭의 sessionStorage 로 받아
+     저장 로그인 ID 를 그 학생으로 바꾼다 (관리자 창의 로그인은 그대로). 부모가 이 페이지일 때만 동작.
+   · 목록은 테스트 계정(users.is_test=true) 학생만. 실제 학생으로는 못 들어간다.
+   · 기기 크기는 CSS px(논리 해상도). 폰 모드 판정(env-phone ≤768 / env-tablet 769~1024)은 폭 기준이라 그대로 재현된다.
+     터치 제스처·펜·기기 UA 는 흉내 내지 못한다 — 그런 건 Chrome 기기 모드(F12 → Ctrl+Shift+M)나 실기기.
+   ───────────────────────────────────────────────────────────────────────────── */
+const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
+const { createClient } = supabase;
+const db = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+var DEVICES = [
+  { g:'모바일', id:'iphse',  name:'iPhone SE',         w:375, h:667 },
+  { g:'모바일', id:'iph15',  name:'iPhone 15 / 14',    w:390, h:844 },
+  { g:'모바일', id:'iph15m', name:'iPhone 15 Pro Max', w:430, h:932 },
+  { g:'모바일', id:'gs23',   name:'Galaxy S23',        w:360, h:780 },
+  { g:'모바일', id:'ga',     name:'Galaxy A 시리즈',   w:412, h:915 },
+  { g:'태블릿', id:'ipmini', name:'iPad mini',         w:744, h:1133, tab:true },
+  { g:'태블릿', id:'ip10',   name:'iPad 10세대',       w:820, h:1180, tab:true },
+  { g:'태블릿', id:'ippro',  name:'iPad Pro 11',       w:834, h:1194, tab:true },
+  { g:'태블릿', id:'gtab',   name:'Galaxy Tab S9',     w:800, h:1280, tab:true }
+];
+var _pv = { students:[], device:'iph15', orient:'port', scale:'fit', uid:'', pageUrl:'/' , me:null };
+var $ = function(id){ return document.getElementById(id); };
+
+function pvToast(msg, ms){ var t = $('pv-toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._tm); t._tm = setTimeout(function(){ t.style.display = 'none'; }, ms || 3500); }
+function pvBlock(title, msg){ $('pv-block-t').textContent = title; $('pv-block-m').innerHTML = msg; $('pv-block').style.display = 'flex'; }
+
+async function pvBoot(){
+  var savedId = null; try { savedId = localStorage.getItem('savedUserId'); } catch(e){}
+  if(!savedId){ pvBlock('로그인 필요', 'BMAPS 에 관리자로 먼저 로그인한 뒤 다시 열어 주세요.'); return; }
+  var r = await bmapsFetchUser(db, savedId, 'id,name,role,is_master,status');
+  if(r.unreachable){ bmapsBootFail(); return; }
+  if(r.error || !r.data || r.data.role !== 'admin' || r.data.status !== 'active'){ pvBlock('관리자 전용', '이 화면은 관리자 계정만 사용할 수 있습니다.'); return; }
+  _pv.me = r.data;
+  /* 기기 목록 */
+  var sel = $('pv-device'), groups = {};
+  DEVICES.forEach(function(d){ (groups[d.g] = groups[d.g] || []).push(d); });
+  sel.innerHTML = Object.keys(groups).map(function(g){ return '<optgroup label="' + g + '">' + groups[g].map(function(d){ return '<option value="' + d.id + '">' + d.name + ' · ' + d.w + '×' + d.h + '</option>'; }).join('') + '</optgroup>'; }).join('');
+  try { var saved = JSON.parse(localStorage.getItem('bmaps_preview_opts') || 'null'); if(saved){ if(DEVICES.some(function(d){ return d.id === saved.device; })) _pv.device = saved.device; if(saved.orient) _pv.orient = saved.orient; if(saved.page) _pv.pageUrl = saved.page; } } catch(e){}
+  sel.value = _pv.device;
+  sel.onchange = function(){ _pv.device = sel.value; pvApplySize(); pvSave(); };
+  $('pv-page').onchange = function(){ var v = $('pv-page').value; $('pv-url').style.display = v === '__custom' ? '' : 'none'; if(v !== '__custom'){ _pv.pageUrl = v; pvLoad(true); } };
+  $('pv-url').onkeydown = function(e){ if(e.key === 'Enter'){ pvLoad(true); } };
+  var pg = $('pv-page'); if([].some.call(pg.options, function(o){ return o.value === _pv.pageUrl; })) pg.value = _pv.pageUrl; else { pg.value = '__custom'; $('pv-url').style.display = ''; $('pv-url').value = _pv.pageUrl; }
+  pvOrient(_pv.orient, true);
+  /* 테스트 학생 */
+  var s = await db.from('users').select('id,name,school_level,grade,school,bety_yn,potential_yn,student_code').eq('is_test', true).eq('role', 'student').is('deleted_at', null).order('name');
+  var st = $('pv-student');
+  if(s.error){ st.innerHTML = '<option value="">학생 목록 오류</option>'; pvToast('테스트 학생 목록을 못 읽었습니다: ' + s.error.message); return; }
+  _pv.students = s.data || [];
+  if(!_pv.students.length){ st.innerHTML = '<option value="">테스트 학생 없음 — 마스터 🧪 탭에서 추가</option>'; return; }
+  st.innerHTML = _pv.students.map(function(u){
+    var lv = u.school_level === 'middle' ? '중' : u.school_level === 'elementary' ? '초' : '고';
+    var tags = []; if(u.bety_yn) tags.push('베티'); if(u.potential_yn) tags.push('포텐셜');
+    return '<option value="' + u.id + '">' + u.name + ' · ' + lv + (u.grade || '') + (tags.length ? ' · ' + tags.join('/') : '') + '</option>';
+  }).join('');
+  try { var lastU = localStorage.getItem('bmaps_preview_uid_last'); if(lastU && _pv.students.some(function(u){ return u.id === lastU; })) st.value = lastU; } catch(e){}
+  st.onchange = function(){ pvLoad(true); };
+  pvLoad(true);
+  window.addEventListener('resize', pvApplySize);
+  window.addEventListener('message', function(e){ if(e.origin !== location.origin || !e.data || e.data.type !== 'bmaps-preview-ready') return; var u = _pv.students.find(function(x){ return x.id === e.data.uid; }); $('pv-info').textContent = (u ? u.name : '학생') + ' 시점 · ' + (e.data.href || '').replace(location.origin, ''); });
+}
+
+function pvSave(){ try { localStorage.setItem('bmaps_preview_opts', JSON.stringify({ device:_pv.device, orient:_pv.orient, page:_pv.pageUrl })); } catch(e){} }
+function pvDev(){ return DEVICES.find(function(d){ return d.id === _pv.device; }) || DEVICES[1]; }
+
+function pvOrient(o, silent){ _pv.orient = o; $('pv-port').classList.toggle('on', o === 'port'); $('pv-land').classList.toggle('on', o === 'land'); pvApplySize(); if(!silent) pvSave(); }
+function pvScale(s){ _pv.scale = s; $('pv-fit').classList.toggle('on', s === 'fit'); $('pv-100').classList.toggle('on', s === '100'); pvApplySize(); }
+
+function pvApplySize(){
+  var d = pvDev(), land = _pv.orient === 'land';
+  var w = land ? d.h : d.w, h = land ? d.w : d.h;
+  var f = $('pv-frame'), dev = $('pv-dev');
+  f.style.width = w + 'px'; f.style.height = h + 'px';
+  dev.classList.toggle('tab', !!d.tab); dev.classList.toggle('land', land);
+  var pad = d.tab ? 18 : 14, outerW = w + pad * 2, outerH = h + pad * 2;
+  var st = $('pv-stage'), availW = st.clientWidth - 32, availH = st.clientHeight - 40;
+  var sc = 1;
+  if(_pv.scale === 'fit') sc = Math.min(1, availW / outerW, availH / outerH);
+  dev.style.transform = 'scale(' + sc + ')';
+  /* 축소된 만큼 자리 차지하도록 바깥 여백을 음수로 */
+  dev.style.margin = (-(outerH * (1 - sc)) / 2) + 'px ' + (-(outerW * (1 - sc)) / 2) + 'px';
+  $('pv-cap').textContent = d.name + ' · ' + w + '×' + h + (land ? ' 가로' : ' 세로') + ' · ' + Math.round(sc * 100) + '%' + (w <= 768 ? ' · 폰 모드' : w <= 1024 ? ' · 태블릿 모드' : ' · PC 모드');
+}
+
+function pvTargetUrl(){
+  var v = $('pv-page').value, url = v === '__custom' ? ($('pv-url').value || '/').trim() : v;
+  if(/^https?:\/\//i.test(url)){ try { var u = new URL(url); if(u.origin !== location.origin){ pvToast('같은 도메인 주소만 열 수 있습니다'); return null; } url = u.pathname + u.search + u.hash; } catch(e){ return null; } }
+  if(url.charAt(0) !== '/') url = '/' + url;
+  _pv.pageUrl = url; return url;
+}
+
+function pvLoad(fresh){
+  var uid = $('pv-student').value; if(!uid){ pvToast('테스트 학생을 고르세요'); return; }
+  var url = pvTargetUrl(); if(url == null) return;
+  _pv.uid = uid; try { localStorage.setItem('bmaps_preview_uid_last', uid); } catch(e){}
+  pvSave();
+  var hashIdx = url.indexOf('#'), hash = hashIdx >= 0 ? url.slice(hashIdx) : '', base = hashIdx >= 0 ? url.slice(0, hashIdx) : url;
+  var sep = base.indexOf('?') >= 0 ? '&' : '?';
+  var full = base + sep + 'preview_as=' + encodeURIComponent(uid) + (fresh ? '&_pv=' + Date.now() : '') + hash;
+  $('pv-frame').src = full;
+  var u = _pv.students.find(function(x){ return x.id === uid; });
+  $('pv-info').textContent = (u ? u.name : '학생') + ' 시점으로 여는 중…';
+  pvApplySize();
+}
+function pvReload(){ try { $('pv-frame').contentWindow.location.reload(); } catch(e){ pvLoad(true); } }
+function pvBack(){ try { $('pv-frame').contentWindow.history.back(); } catch(e){} }
+
+window.addEventListener('load', pvBoot);
+</script>
+</body>
+</html>
