@@ -23883,7 +23883,7 @@ function mnrBuildCardHTML(dates, forImage){
         else if(c.score!=null){
           var sc=mncScorePct(c);
           if(sc>=90){cb='#f0fdf4';cc='#15803d';}
-          else if(sc>=70){cb='#fefce8';cc='#a16207';}
+          else if(mncScorePass(c)){cb='#fefce8';cc='#a16207';}
           else{cb='#fff7ed';cc='#c2410c';}
           ct=mncScoreText(c); scoreSum+=sc; scoreCnt++;
         } else if(c.is_completed){ cb='#f0fdf4';cc='#15803d';ct='완료';scoreSum+=100;scoreCnt++; }
@@ -23936,7 +23936,7 @@ function mnrBuildCompactHTML(dates){
       if(!c){ if(npHoldIn(window._mnrHolds, s.id, d)){ text = '보류'; cellBg = '#e5e7eb'; textColor = '#6b7280'; } else { text = '-'; } }
       else if(c.score!==null && c.score!==undefined){
         var sc=mncScorePct(c); text=mncScoreText(c); scores.push(sc);
-        cellBg = sc>=70?'#f0fdf4':'#fffbeb'; textColor = sc>=70?'#16a34a':'#d97706';
+        var _ps=mncScorePass(c); cellBg = _ps?'#f0fdf4':'#fffbeb'; textColor = _ps?'#16a34a':'#d97706';
       } else if(c.is_completed===true){ text='완료'; cellBg='#f0fdf4'; textColor='#16a34a'; }
       else if(c.is_completed===false){ cellBg='#fef2f2'; text='미학습'; textColor='#dc2626'; }
       else { text='-'; }
@@ -25714,6 +25714,7 @@ async function naLoadMatrix(){
     // 이 학생들의 이 N제에 대한 기존 부여 데이터
     var {data: assignments} = await db.from('naje_assignments')
       .select('student_id, steps, excluded_problems' + (_naState.course === 'mid' ? ', start_date' : '')).eq('set_id', _naState.setId).in('student_id', studentIds);
+    if(_naState.course === 'mid') await _naMidLoadStatus('na', studentIds);
     if(_naState.classId !== loadingClassId || _naState.setId !== loadingSetId) return;
 
     // 기본값: 모두 빈 Set
@@ -25779,6 +25780,37 @@ function _naMidSet(state, sid, on){
     state.startCurrent[sid] = '';
   }
 }
+/* [부여 현황 2026-12-23] 이 반 학생들이 이미 받은 초중등 N제 전부(제목·시작일·제출 요일 수). 표의 '부여 현황' 열에 보인다. 실패해도 표는 뜬다 */
+async function _naMidLoadStatus(ctx, sids){
+  var state = _naMidSt(ctx); state.midStatus = {};
+  try {
+    if(!sids.length) return;
+    var ar = await db.from('naje_assignments').select('student_id,set_id,start_date,naje_sets!inner(title,course,week_number)').in('student_id', sids).eq('naje_sets.course', 'mid');
+    if(ar.error) throw ar.error;
+    var rows = ar.data || [], setIds = Array.from(new Set(rows.map(function(a){ return a.set_id; })));
+    var done = {};
+    if(setIds.length){
+      var sr = await db.from('naje_submissions').select('student_id,set_id,step').in('student_id', sids).in('set_id', setIds).eq('status', 'submitted').eq('is_void', false).is('day_id', null);
+      (sr.data || []).forEach(function(x){ var k = x.student_id + '|' + x.set_id; (done[k] = done[k] || new Set()).add(x.step); });
+    }
+    rows.forEach(function(a){
+      var k = a.student_id + '|' + a.set_id;
+      (state.midStatus[a.student_id] = state.midStatus[a.student_id] || []).push({ set_id:a.set_id, title:(a.naje_sets||{}).title || '', week:(a.naje_sets||{}).week_number, start:a.start_date || '', done:(done[k] ? done[k].size : 0) });
+    });
+    Object.keys(state.midStatus).forEach(function(sid){ state.midStatus[sid].sort(function(x, y){ return (x.start || '') < (y.start || '') ? 1 : (x.start || '') > (y.start || '') ? -1 : 0; }); });
+  } catch(e){ console.warn('[초중등 부여 현황]', e); }
+}
+function _naMidStatusCell(state, sid){
+  var list = (state.midStatus || {})[sid] || [];
+  if(!list.length) return '<span style="color:#cbd5e1">없음</span>';
+  return list.map(function(x){
+    var cur = x.set_id === state.setId, pct = Math.round(x.done / 5 * 100);
+    var col = x.done >= 5 ? '#15803d' : x.done > 0 ? '#b45309' : '#64748b';
+    return '<div style="white-space:nowrap;line-height:1.5' + (cur ? ';font-weight:700;color:#1d4ed8' : '') + '">' + (cur ? '▶ ' : '') + _esc(x.title.replace(/^\d{4}_/, ''))
+      + ' <span style="font-size:10px;color:#6b7280">' + (x.start ? _naMidDateLabel(x.start) + ' 시작' : '시작일 없음') + '</span>'
+      + ' <span style="font-size:10px;font-weight:700;color:' + col + '" title="일~목 5일 중 제출한 요일 수">제출 ' + x.done + '/5' + (x.done ? ' (' + pct + '%)' : '') + '</span></div>';
+  }).join('');
+}
 function _naMidRender(ctx){
   var state = _naMidSt(ctx), students = state.classStudents[state.classId] || [];
   if(!students.length) return '<div style="padding:20px;text-align:center;color:#9ca3af;font-size:13px">이 반에 학생이 없습니다</div>';
@@ -25798,7 +25830,8 @@ function _naMidRender(ctx){
   html += '<table style="width:auto;border-collapse:collapse;font-size:12px"><thead><tr style="background:#eff6ff">'
     + '<th onclick="_naMidToggleAll(' + q(ctx) + ')" style="padding:8px 10px;border:1px solid #dbeafe;text-align:left;font-weight:700;color:#1e40af;cursor:pointer;white-space:nowrap;min-width:96px" title="전체 학생 토글">학생 ↕</th>'
     + '<th style="padding:8px 8px;border:1px solid #dbeafe;text-align:center;font-weight:700;color:#1e40af;white-space:nowrap">N제 부여</th>'
-    + '<th style="padding:8px 8px;border:1px solid #dbeafe;text-align:center;font-weight:700;color:#1e40af;white-space:nowrap;min-width:150px">시작일</th></tr></thead><tbody>';
+    + '<th style="padding:8px 8px;border:1px solid #dbeafe;text-align:center;font-weight:700;color:#1e40af;white-space:nowrap;min-width:150px">시작일</th>'
+    + '<th style="padding:8px 10px;border:1px solid #dbeafe;text-align:left;font-weight:700;color:#1e40af;white-space:nowrap" title="이 학생이 이미 받은 초중등 N제 전부 · 저장된 상태 기준">부여 현황 <span style="font-weight:400;font-size:10px;color:#6b7280">(저장된 것 · ▶ = 지금 고른 N제)</span></th></tr></thead><tbody>';
   students.forEach(function(s){
     var on = _naMidAssigned(state, s.id), changed = _naMidRowChanged(state, s.id), sd = (state.startCurrent||{})[s.id] || '';
     var bg = changed ? '#fef3c7' : '#fff';
@@ -25810,7 +25843,8 @@ function _naMidRender(ctx){
       + (on ? '<input type="date" value="' + _esc(sd) + '" onchange="_naMidSetStart(' + q(ctx) + ',' + q(s.id) + ',this.value)" style="padding:3px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px">'
             + (sd ? '<div style="font-size:10px;color:#6b7280;margin-top:2px">' + _naMidDateLabel(sd) + ' 시작</div>' : '<div style="font-size:10px;color:#d97706;margin-top:2px">시작일 없음</div>')
           : '<span style="color:#cbd5e1">—</span>')
-      + '</td></tr>';
+      + '</td>'
+      + '<td style="padding:4px 10px;border:1px solid #dbeafe;font-size:11px;text-align:left;vertical-align:top">' + _naMidStatusCell(state, s.id) + '</td></tr>';
   });
   html += '</tbody></table>';
   return html;
@@ -27356,6 +27390,7 @@ async function admNaLoadMatrix(){
   if(!students.length){ if(wrap) wrap.innerHTML='<div style="padding:20px;text-align:center;color:#9ca3af">\uc774 \ubc18\uc5d0 \ud559\uc0dd\uc774 \uc5c6\uc2b5\ub2c8\ub2e4</div>'; admNaUpdateInfo(); if(typeof naDayLoad === 'function') naDayLoad('adm'); return; }
   var sids = students.map(function(s){ return s.id; });
   var {data:assignments} = await db.from('naje_assignments').select('student_id,steps,excluded_problems' + (_admNaState.course === 'mid' ? ',start_date' : '')).eq('set_id',_admNaState.setId).in('student_id',sids);
+  if(_admNaState.course === 'mid') await _naMidLoadStatus('adm', sids);
   if(_admNaState.classId !== loadingClassId || _admNaState.setId !== loadingSetId) return;
   students.forEach(function(s){
     _admNaState.original[s.id] = new Set();
@@ -30413,6 +30448,10 @@ function mncOnBranchChange() {
 /* 점수 표시·판정 — 앱 자동 반영 칸(total 있음)은 '정답/문항' 으로 보이고, 통과 판정·평균은 100점 환산값으로 */
 function mncScorePct(c){ if (!c || c.score == null || c.score === '') return null; var sc = parseInt(c.score, 10); if (isNaN(sc)) return null; return c.total ? Math.round(sc / c.total * 100) : sc; }
 function mncScoreText(c){ if (!c || c.score == null || c.score === '') return ''; return c.total ? c.score + '/' + c.total : c.score + '점'; }
+/* 통과 기준(2026-12-23 사용자 결정): 앱 칸은 12문항 중 9개 이상(= 문항 수의 75%, 올림), 손 입력 칸은 70점 */
+function mncPassMin(c){ return (c && c.total) ? Math.ceil(c.total * 0.75) : 70; }
+function mncScorePass(c){ var sc = (c && c.total) ? parseInt(c.score, 10) : mncScorePct(c); return sc != null && sc >= mncPassMin(c); }
+function mncCritLabel(c){ return (c && c.total) ? mncPassMin(c) + '개(' + c.total + '문항 중)' : '70점'; }
 async function mncSyncNajeApp(studentIds, dates) {
   try {
     if (!studentIds || !studentIds.length || !dates || !dates.length) return 0;
@@ -30991,8 +31030,9 @@ function mncHtmlEscape(str) {
 /* ── 멘트 생성/복사 ─────────────────────────────────────── */
 function mncGenerateMent(studentName, dateStr, status, score, studentId, chk) {
   if (!status) return '';
-  var scorePct  = (chk && chk.total) ? Math.round(score / chk.total * 100) : score;   /* 앱 칸은 정답 개수 → 100점 환산으로 판정 */
-  var scoreText = (chk && chk.total) ? score + '/' + chk.total : score + '점';
+  var _c = Object.assign({}, chk || {}, { score: score });
+  var scoreText = mncScoreText(_c) || (score + '점');
+  var critL = mncCritLabel(_c);   /* 앱 칸 '9개(12문항 중)' · 손 입력 '70점' */
   var dp = dateStr.split('-');
   var checkUTC = new Date(Date.UTC(parseInt(dp[0]), parseInt(dp[1])-1, parseInt(dp[2])));
   var DAYS7 = ['일','월','화','수','목','금','토'];
@@ -31029,14 +31069,14 @@ function mncGenerateMent(studentName, dateStr, status, score, studentId, chk) {
       + '학습은 진행했으나 스터디큐에 미입력한 경우 확인하여 입력해 주시기 바랍니다.\n'
       + cumBlock
       + '━━━━━━━━━━━━━━━━━━━━━━━\n'
-      + '1. 주 3회 70점 미만 시 학원에 등원하여 일일N제를 완료해야 합니다.\n'
+      + '1. 주 3회 ' + critL + ' 미만 시 학원에 등원하여 일일N제를 완료해야 합니다.\n'
       + '2. 레벨 문제로 불통과 시 담당선생님과 상의 후 레벨을 변경합니다.\n'
       + '3. 2회 연속 불통과 시 경고\n'
       + '4. 경고 2회 시 퇴원\n'
       + '━━━━━━━━━━━━━━━━━━━━━━━\n'
       + '일일N제는 매일 공부하는 습관과 수학 실력 향상을 위한 프로그램입니다. 감사합니다.';
   }
-  if (scorePct >= 70) {
+  if (mncScorePass(_c)) {
     return '안녕하세요 베스티안 수학학원입니다.\n'
       + studentName + ' 학생 ' + dayLabel + ' 일일N제 학습 결과입니다.\n\n'
       + '■ 학습일 _ ' + studyLabel + '\n'
@@ -31049,7 +31089,7 @@ function mncGenerateMent(studentName, dateStr, status, score, studentId, chk) {
     + '■ 학습일 _ ' + studyLabel + '\n'
     + '■ 점수 _ ' + scoreText + '\n'
     + cumBlock
-    + '\n주 3회 70점 미만 시 수업일 여부와 관계없이 학원에 등원하여 N제를 마무리해야 합니다.';
+    + '\n주 3회 ' + critL + ' 미만 시 수업일 여부와 관계없이 학원에 등원하여 N제를 마무리해야 합니다.';
 }
 
 /* ── 학생별 리포트 이미지 (2026-11-16) — 고등 일일 리포트와 같은 틀. 멘트 문구는 기존 3종(통과·미통과·미학습) 그대로, 운영 기준은 미통과·미학습일 때만 ── */
@@ -31090,7 +31130,7 @@ function mncImageHtml(s, dateStr){
     if(d > dateStr) return { kind:'fut' };
     if(!c) return { kind:'none' };
     if(c.is_completed === false) return { kind:'no' };
-    if(c.score != null && c.score !== '') { var sc = mncScorePct(c); return { kind: sc >= 70 ? 'ok' : 'lo', score: sc, text: mncScoreText(c) }; }
+    if(c.score != null && c.score !== '') { var sc = mncScorePct(c); return { kind: mncScorePass(c) ? 'ok' : 'lo', score: sc, text: mncScoreText(c), crit: mncCritLabel(c) }; }
     if(c.is_completed === true) return { kind:'ok', score:null };   /* 점수 없이 완료 */
     return { kind:'none' };
   }
@@ -31101,14 +31141,16 @@ function mncImageHtml(s, dateStr){
   var nm = s.name || '', cls = (window._mncClassMap || {})[s.class_id], t = (_mncTeachers || []).find(function(x){ return x.id === s.teacher_id; });
   var sg = [((s.school || '') + ' ' + (s.grade ? s.grade + (/^\d+$/.test(s.grade) ? '학년' : '') : '')).trim(), cls ? cls.name : '', t ? '담당 ' + t.name + ' T' : ''].filter(Boolean).join(' · ');
   var dayL = mdw(dateStr);
+  var _appC = null; week.forEach(function(d){ if(!_appC && dmap[d] && dmap[d].total) _appC = dmap[d]; });
+  var critL = today.crit || mncCritLabel(_appC);   /* 오늘 칸, 없으면 이번 주 앱 칸 기준 → '9개(12문항 중)', 아니면 '70점' */
   /* KPI 3칸 */
   var k1, k2;
-  if(today.kind === 'no'){ k1 = '<div class="box no"><div class="v">미학습</div><div class="l">' + dayL + '</div></div>'; k2 = '<div class="box"><div class="v" style="color:#94a3b8">-</div><div class="l">기준 70점</div></div>'; }
+  if(today.kind === 'no'){ k1 = '<div class="box no"><div class="v">미학습</div><div class="l">' + dayL + '</div></div>'; k2 = '<div class="box"><div class="v" style="color:#94a3b8">-</div><div class="l">기준 ' + critL + '</div></div>'; }
   else if(today.kind === 'ok' || today.kind === 'lo'){
     k1 = '<div class="box ' + today.kind + '"><div class="v">' + (today.score == null ? '완료' : today.text) + '</div><div class="l">' + dayL + ' 점수</div></div>';
-    k2 = '<div class="box"><div class="v" style="color:' + (today.kind === 'ok' ? '#15803d' : '#c2410c') + '">' + (today.kind === 'ok' ? '통과' : '미통과') + '</div><div class="l">기준 70점</div></div>';
-  } else { k1 = '<div class="box"><div class="v" style="color:#94a3b8">' + (today.kind === 'hold' ? '보류' : '-') + '</div><div class="l">' + dayL + '</div></div>'; k2 = '<div class="box"><div class="v" style="color:#94a3b8">-</div><div class="l">기준 70점</div></div>'; }
-  var k3 = '<div class="box ' + (low >= 3 ? 'no' : low ? 'lo' : '') + '"><div class="v">' + low + '<span style="font-size:16px;color:#9a3412"> / 3</span></div><div class="l">이번 주 70점 미만</div></div>';
+    k2 = '<div class="box"><div class="v" style="color:' + (today.kind === 'ok' ? '#15803d' : '#c2410c') + '">' + (today.kind === 'ok' ? '통과' : '미통과') + '</div><div class="l">기준 ' + critL + '</div></div>';
+  } else { k1 = '<div class="box"><div class="v" style="color:#94a3b8">' + (today.kind === 'hold' ? '보류' : '-') + '</div><div class="l">' + dayL + '</div></div>'; k2 = '<div class="box"><div class="v" style="color:#94a3b8">-</div><div class="l">기준 ' + critL + '</div></div>'; }
+  var k3 = '<div class="box ' + (low >= 3 ? 'no' : low ? 'lo' : '') + '"><div class="v">' + low + '<span style="font-size:16px;color:#9a3412"> / 3</span></div><div class="l">이번 주 ' + critL + ' 미만</div></div>';
   /* 주간 표 */
   var th = '', r1 = '', r2 = '';
   week.forEach(function(d){
@@ -31122,16 +31164,16 @@ function mncImageHtml(s, dateStr){
   });
   var wk = '<div class="wk"><h3>이번 주 누적 결과 · ' + mdw(week[0]) + ' ~ ' + mdw(week[4]) + '</h3><table><thead><tr>' + th + '<th class="avg">평균</th></tr></thead><tbody><tr>' + r1
     + '<td class="avg">' + (avg == null ? '-' : avg + '점') + '</td></tr><tr>' + r2 + '<td class="sub"></td></tr></tbody></table></div>';
-  var cum = '<div class="cum"><span>이번 주 <b>' + elapsed + '일 중 ' + studied + '일</b> 학습</span><span>·</span><span>통과 <b>' + passed + '회</b></span><span>·</span><span>70점 미만 <b>' + low + '회</b></span>'
+  var cum = '<div class="cum"><span>이번 주 <b>' + elapsed + '일 중 ' + studied + '일</b> 학습</span><span>·</span><span>통과 <b>' + passed + '회</b></span><span>·</span><span>' + critL + ' 미만 <b>' + low + '회</b></span>'
     + '<span class="pill">' + (low >= 3 ? '학원 등원하여 N제 완료' : '3회 되면 학원 등원') + '</span><div style="flex:1"><div class="bar"><i style="width:' + (avg == null ? 0 : avg) + '%"></i></div></div></div>';
   /* 멘트 — 기존 문구 3종 */
   var msg, warn = false;
   if(today.kind === 'no'){ warn = true; msg = nm + ' 학생 ' + dayL + ' 일일N제 학습이 진행되지 않았습니다. 학습은 진행했으나 스터디큐에 미입력한 경우 확인하여 입력해 주시기 바랍니다.'; }
-  else if(today.kind === 'lo'){ warn = true; msg = nm + ' 학생 ' + dayL + ' 일일N제 학습 결과는 ' + today.text + '입니다. 주 3회 70점 미만 시 수업일 여부와 관계없이 학원에 등원하여 N제를 마무리해야 합니다.'; }
+  else if(today.kind === 'lo'){ warn = true; msg = nm + ' 학생 ' + dayL + ' 일일N제 학습 결과는 ' + today.text + '입니다. 주 3회 ' + critL + ' 미만 시 수업일 여부와 관계없이 학원에 등원하여 N제를 마무리해야 합니다.'; }
   else if(today.kind === 'ok'){ msg = nm + ' 학생 ' + dayL + ' 일일N제 ' + (today.score == null ? '학습을 완료했습니다.' : '학습 결과는 ' + today.text + '으로 통과했습니다.') + ' 성실히 N제를 학습한 우리 학생에게 응원과 격려를 해주시면 감사드리겠습니다. 😊'; }
   else if(today.kind === 'hold'){ msg = nm + ' 학생 ' + dayL + ' 일일N제는 체크 보류 기간입니다.'; }
   else { msg = nm + ' 학생 ' + dayL + ' 일일N제 결과가 아직 입력되지 않았습니다.'; }
-  var rule = warn ? '<div class="rule"><b>일일N제 운영 기준</b>1. 주 3회 70점 미만 시 학원에 등원하여 일일N제를 완료해야 합니다. &nbsp;2. 레벨 문제로 불통과 시 담당 선생님과 상의 후 레벨을 변경합니다. &nbsp;3. 2회 연속 불통과 시 경고 &nbsp;4. 경고 2회 시 퇴원</div>' : '';
+  var rule = warn ? '<div class="rule"><b>일일N제 운영 기준</b>1. 주 3회 ' + critL + ' 미만 시 학원에 등원하여 일일N제를 완료해야 합니다. &nbsp;2. 레벨 문제로 불통과 시 담당 선생님과 상의 후 레벨을 변경합니다. &nbsp;3. 2회 연속 불통과 시 경고 &nbsp;4. 경고 2회 시 퇴원</div>' : '';
   return '<div class="hd"><div><div class="brand">BESTIAN 수학학원 · BMAPS</div><h1>중등 일일N제 학습 결과</h1></div><div class="dt">' + dayL + '</div></div>'
     + '<div class="who"><div class="av">' + E(nm.charAt(0)) + '</div><div><div class="nm">' + E(nm) + '</div><div class="sg">' + E(sg) + '</div></div></div>'
     + '<div class="res">' + k1 + k2 + k3 + '</div>' + wk + cum
@@ -31468,7 +31510,7 @@ async function mncGenerateSummaryImage() {
             } else if (c.score != null) {
               var sc = mncScorePct(c);
               if (sc >= 90)      { cb = '#f0fdf4'; cc = '#15803d'; }
-              else if (sc >= 70) { cb = '#fefce8'; cc = '#a16207'; }
+              else if (mncScorePass(c)) { cb = '#fefce8'; cc = '#a16207'; }
               else               { cb = '#fff7ed'; cc = '#c2410c'; }
               ct = mncScoreText(c); scoreSum += sc; scoreCnt++;
             } else if (c.is_completed) {
