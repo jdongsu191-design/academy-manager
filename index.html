@@ -21500,7 +21500,73 @@ function _mrRecBranch(d, t, side){
   var rec = side === 'from' ? t.from_branch_id : t.to_branch_id;
   if(rec) return rec;
   var who = side === 'from' ? t.from_teacher : t.to_teacher;
-  return _mrTeacherBranch(d, who && who.id);
+  return _mrTeacherBranchAt(d, who && who.id, t.transfer_date);
+}
+/* [2026-12-23] 선생님 분원 이력(teacher_branch_history, d.tbh) — 그 날짜의 선생님 분원.
+   행이 없으면 현재 분원(기존 동작). 첫 행의 from_date 전은 prev_branch_id.
+   배경: 최원T(하안 중등→청라관 12/21)·김종욱T(개봉 고등→철산관 12/17)가 분원을 옮기자
+   과거 달 총원까지 새 분원으로 따라가 청라관 11월 시작이 64명(실제 49명)으로 찍혔다. */
+function _mrTeacherBranchAt(d, tid, date){
+  if(!tid) return null;
+  var rows = ((d && d.tbh) || []).filter(function(h){ return h.teacher_id === tid; });
+  if(!rows.length || !date) return _mrTeacherBranch(d, tid);
+  rows.sort(function(a, b){ return a.from_date < b.from_date ? -1 : 1; });
+  var cur = rows[0].prev_branch_id || null;
+  rows.forEach(function(h){ if(h.from_date <= date) cur = h.branch_id; });
+  return cur || _mrTeacherBranch(d, tid);
+}
+/* 조회월(d.monthStart~monthEnd) 안에서 선생님이 거친 분원들 — 월초·월말 + 달 안의 변경 */
+function _mrTeacherBranchesIn(d, tid){
+  var set = [], add = function(b){ if(b && set.indexOf(b) < 0) set.push(b); };
+  add(_mrTeacherBranchAt(d, tid, d.monthStart)); add(_mrTeacherBranchAt(d, tid, d.monthEnd));
+  ((d && d.tbh) || []).forEach(function(h){
+    if(h.teacher_id === tid && h.from_date > d.monthStart && h.from_date <= d.monthEnd){ add(h.prev_branch_id); add(h.branch_id); }
+  });
+  return set;
+}
+/* 선생님 결과(mrGetTeacherReport)를 분원별로 쪼갠다 — 시작 총원은 월초 분원, 말일은 월말 분원,
+   입원·재입학은 입원일, 퇴원은 마지막 수업일, 전반은 기록된(없으면 그 날짜의) 분원.
+   달 안에 분원 변경이 없으면 한 덩어리 그대로. 쪼갠 결과엔 _bId 와 _dateOk(날짜→이 분원인지)가 붙는다 */
+function _mrSplitByBranch(d, r){
+  var tid = r.teacher.id;
+  var brs = _mrTeacherBranchesIn(d, tid);
+  if(brs.length <= 1){
+    var b0 = brs[0] || r.teacher.branch_id || null;
+    return [{ bId: b0 || '__none__', r: Object.assign({}, r, { _bId: b0, _dateOk: null }) }];
+  }
+  var at = function(date){ return _mrTeacherBranchAt(d, tid, date || d.monthEnd); };
+  var startIds = {}; (r.startStudents || []).forEach(function(s){ startIds[s.id] = 1; });
+  /* 선생님을 따라 분원을 옮긴 학생(이동일 전부터 데리고 있었고 월말에도 남은 학생)은 옛 분원 퇴원·새 분원 입원(분원 간 이동)으로 —
+     가짜 전반 기록을 만들어 myOut/myIn 에 끼우면 요약·메모·추이가 같은 길로 센다. 달 안 이동이 1회일 때만 */
+  var mv = ((d && d.tbh) || []).filter(function(h){ return h.teacher_id === tid && h.from_date > d.monthStart && h.from_date <= d.monthEnd; });
+  var carried = [];
+  if(mv.length === 1){
+    var md = mv[0].from_date, oldB = mv[0].prev_branch_id || at(d.monthStart), newB = mv[0].branch_id;
+    var afterIds = {};
+    (r.myIn || []).forEach(function(t){ if(t.student && t.transfer_date >= md) afterIds[t.student.id] = 1; });
+    (r.myNew || []).concat(r.myReturn || []).forEach(function(s){ if(s.enrolled_at >= md) afterIds[s.id] = 1; });
+    carried = (r.endStudents || []).filter(function(s){ return !afterIds[s.id]; }).map(function(s){
+      return { student: s, transfer_date: md, status: 'done', _carried: true,
+               from_teacher: { id: tid, name: r.teacher.name }, to_teacher: { id: tid, name: r.teacher.name },
+               from_branch_id: oldB, to_branch_id: newB, note: '선생님 분원 이동' };
+    });
+  }
+  return brs.map(function(b){
+    var ok = function(date){ return at(date) === b; };
+    return { bId: b, r: Object.assign({}, r, {
+      _bId: b, _dateOk: ok,
+      startStudents: at(d.monthStart) === b ? r.startStudents : [],
+      endStudents:   at(d.monthEnd)   === b ? r.endStudents   : [],
+      myNew:         (r.myNew || []).filter(function(s){ return ok(s.enrolled_at); }),
+      myReturn:      (r.myReturn || []).filter(function(s){ return ok(s.enrolled_at); }),
+      /* 월초부터 데리고 있던 학생의 퇴원은 월초 분원(이동일 뒤 날짜여도 옛 분원 학생이 그만둔 것) */
+      myWithdrawn:   (r.myWithdrawn || []).filter(function(s){ return startIds[s.id] ? at(d.monthStart) === b : ok(s.last_class_date || s.withdrawn_at); }),
+      myIn:          (r.myIn || []).filter(function(t){ return _mrRecBranch(d, t, 'to') === b; })
+                       .concat(carried.filter(function(t){ return t.to_branch_id === b; })),
+      myOut:         (r.myOut || []).filter(function(t){ return _mrRecBranch(d, t, 'from') === b; })
+                       .concat(carried.filter(function(t){ return t.from_branch_id === b; }))
+    }) };
+  });
 }
 function _mrTeacherBranch(d, tid){
   if(!tid) return null;
@@ -21509,6 +21575,15 @@ function _mrTeacherBranch(d, tid){
   var u = (typeof allUsers !== 'undefined' && allUsers)
         ? allUsers.find(function(x){ return x.id === tid; }) : null;
   return u ? (u.branch_id || null) : null;
+}
+/* 선생님의 그 달 분원 라벨 — 달 안에 바뀌었으면 '옛 분원 → 새 분원' */
+function _mrBranchLabelIn(d, t){
+  if(!t) return '';
+  if(!d || !d.monthStart) return _mrBranchName(t.branch_id);
+  var a = _mrTeacherBranchAt(d, t.id, d.monthStart), b = _mrTeacherBranchAt(d, t.id, d.monthEnd);
+  if(!a && !b) return _mrBranchName(t.branch_id);
+  if(a && b && a !== b) return _mrBranchName(a) + ' \u2192 ' + _mrBranchName(b);
+  return _mrBranchName(b || a);
 }
 function _mrIsCrossBranch(d, t){
   if(!t || !t.from_teacher || !t.to_teacher) return false;
@@ -21853,10 +21928,20 @@ async function generateMonthlyReport() {
     var tQuery = db.from('users')
       .select('id,name,branch_id,status').in('role',['teacher','vice_director'])
       .in('status',['active','inactive']).eq('is_test', false).order('name');
-    if (branchId)  tQuery = tQuery.eq('branch_id', branchId);
     if (teacherId) tQuery = tQuery.eq('id', teacherId);
-    if (_isVice && !branchId) tQuery = tQuery.in('branch_id', _viceBr);   // [VICE] E: 담당 분원 선생님만
+    /* [2026-12-23] 분원 필터·부원장 범위는 DB 가 아니라 '그 달에 거친 분원'(선생님 분원 이력) 으로 거른다 —
+       분원을 옮긴 선생님은 옛 분원의 과거 달 보고서에도 남아야 한다 */
+    var _tbhRes = await db.from('teacher_branch_history').select('teacher_id,branch_id,prev_branch_id,from_date');
+    var _tbh = _tbhRes.data || [];
     var { data: teachers } = await tQuery;
+    var _allowBr = branchId ? [branchId] : (_isVice ? _viceBr : null);   // [VICE] E: 담당 분원 선생님만
+    if (_allowBr) {
+      var _dTmp = { monthStart: monthStart, monthEnd: monthEnd, tbh: _tbh, teachers: teachers || [] };
+      teachers = (teachers || []).filter(function(t){
+        var brs = _mrTeacherBranchesIn(_dTmp, t.id); if (!brs.length && t.branch_id) brs = [t.branch_id];
+        return brs.some(function(b){ return _allowBr.indexOf(b) !== -1; });
+      });
+    }
     if (!teachers || !teachers.length) { alert('선생님이 없습니다'); return; }
 
     var _allowTids = teachers.map(function(t){ return t.id; });   // [VICE] 격리 기준 선생님 id
@@ -21905,7 +21990,9 @@ async function generateMonthlyReport() {
       allStudents: _stRows  || [],
       newStudents: _newRows || [],
       transfers:   _trRows  || [],
-      history:     _hsRows  || []
+      history:     _hsRows  || [],
+      tbh:         _tbh,          /* 선생님 분원 이력 */
+      allowBr:     _allowBr       /* 분원 필터(없으면 null) — 분원별 보고서에서 다른 분원 조각을 숨긴다 */
     };
     /* 비활성 선생님은 그 달에 움직임이 있을 때만 탭·상세에 남긴다
        (현재 달 보고서는 지금까지와 똑같이 보이고, 과거 달에만 줄이 늘어난다) */
@@ -21922,11 +22009,7 @@ async function generateMonthlyReport() {
     // 선생님 탭 렌더링
     var tabs = document.getElementById('mr-teacher-tabs');
     tabs.innerHTML = teachers.map(function(t) {
-      var branchName = '';
-      if (t.branch_id && _allBranches) {
-        var br = _allBranches.find(function(b){ return b.id === t.branch_id; });
-        branchName = br ? br.name : '';
-      }
+      var branchName = _mrBranchLabelIn(_mrData, t);
       return '<button class="mr-tab-btn" data-tid="' + t.id + '" onclick="mrSwitchTeacher(\'' + t.id + '\')"'
         + ' style="padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;border:1.5px solid var(--border);background:#fff;color:#374151;white-space:nowrap">'
         + t.name + ' T'
@@ -21971,11 +22054,7 @@ function mrGetTeacherReport(tid) {
     return step.map(function(s){ return s + '단계'; }).join(', ');
   };
   var _sg = function(s) { return [s.school, s.grade].filter(Boolean).join(' ') || '-'; };
-  var _getBranch = function(t) {
-    if (!t.branch_id || !_allBranches) return '';
-    var br = _allBranches.find(function(b){ return b.id === t.branch_id; });
-    return br ? br.name : '';
-  };
+  var _getBranch = function(t) { return _mrBranchLabelIn(d, t); };
   var _groupByClass = function(students) {
     var groups = {}, keys = [];
     students.forEach(function(s) {
@@ -22405,12 +22484,16 @@ function mrBuildBranchHTML(d, forImage) {
   var teacherResults = (d.teachers || []).map(function(t){ return mrGetTeacherReport(t.id); }).filter(Boolean);
   var branchGroups = {}, branchOrder = [];
   teacherResults.forEach(function(r) {
-    var bId    = r.teacher.branch_id || '__none__';
-    var bName  = bId !== '__none__' && _allBranches
-      ? ((_allBranches.find(function(b){ return b.id === bId; }) || {}).name || '미지정 분원')
-      : '분원 미지정';
-    if (!branchGroups[bId]) { branchGroups[bId] = { bName: bName, results: [] }; branchOrder.push(bId); }
-    branchGroups[bId].results.push(r);
+    /* [2026-12-23] 선생님이 아니라 '그 시점의 선생님 분원' 으로 묶는다(_mrSplitByBranch). 분원 필터 밖 조각은 숨김 */
+    _mrSplitByBranch(d, r).forEach(function(p){
+      var bId = p.bId;
+      if (d.allowBr && bId !== '__none__' && d.allowBr.indexOf(bId) === -1) return;
+      var bName  = bId !== '__none__' && _allBranches
+        ? ((_allBranches.find(function(b){ return b.id === bId; }) || {}).name || '미지정 분원')
+        : '분원 미지정';
+      if (!branchGroups[bId]) { branchGroups[bId] = { bName: bName, results: [] }; branchOrder.push(bId); }
+      branchGroups[bId].results.push(p.r);
+    });
   });
 
   var single = (branchOrder.length <= 1);
@@ -22422,10 +22505,9 @@ function mrBuildBranchHTML(d, forImage) {
     + '<div style="font-size:10px;font-weight:700;color:rgba(255,255,255,0.4);letter-spacing:3px;margin-bottom:8px">BESTIAN 수학학원</div>'
     + '<div style="font-size:23px;font-weight:800;color:#fff;margin-bottom:10px;letter-spacing:-0.5px">' + d.year + '년 ' + d.month + '월 수강인원 업무 보고</div>'
     + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">'
-    + (d.teachers && d.teachers.length && d.teachers[0].branch_id && _allBranches
+    + (branchOrder.length && _allBranches
         ? (function(){
-            var _brs = [];
-            d.teachers.forEach(function(t){ if (_brs.indexOf(t.branch_id) < 0) _brs.push(t.branch_id); });
+            var _brs = branchOrder.filter(function(b){ return b !== '__none__'; });
             return _brs.map(function(bid){
               var _br = (_allBranches || []).find(function(b){ return b.id === bid; });
               return _br ? '<span style="background:rgba(255,255,255,0.18);color:#fff;font-size:15px;font-weight:800;padding:5px 16px;border-radius:24px;border:1.5px solid rgba(255,255,255,0.35)">' + _br.name + '</span>' : '';
@@ -22468,7 +22550,7 @@ function mrBuildBranchSummaryTable(results, d, bName) {
   var as = [], ae = [], an = [], aw = [];
   var xIn = [], xOut = [];          /* 분원 간 이동 */
   results.forEach(function(r) {
-    var nf = (d.newStudents || []).filter(function(s){ return _mrEnrollOwner(d, s) === r.teacher.id; });
+    var nf = (d.newStudents || []).filter(function(s){ return _mrEnrollOwner(d, s) === r.teacher.id && (!r._dateOk || r._dateOk(s.enrolled_at)); });
     r.startStudents.forEach(function(s){ as.push(s); });
     r.endStudents.forEach(function(s){ ae.push(s); });
     nf.forEach(function(s){ an.push(s); });
@@ -22625,7 +22707,7 @@ function mrBuildTeacherDetailTable(results, d, bName) {
 
   results.forEach(function(r, idx) {
     var col = COLORS[idx % COLORS.length];
-    var nf  = (d.newStudents || []).filter(function(s){ return _mrEnrollOwner(d, s) === r.teacher.id; });
+    var nf  = (d.newStudents || []).filter(function(s){ return _mrEnrollOwner(d, s) === r.teacher.id && (!r._dateOk || r._dateOk(s.enrolled_at)); });
     var nc = nf.length, sc = r.startStudents.length, ic = r.myIn.length;
     var oc = r.myOut.length, wc = r.myWithdrawn.length, ec = r.endStudents.length;
 
@@ -36594,12 +36676,13 @@ async function trLoad(){
         .eq('status', 'done').gte('transfer_date', rs);
       var qHist = db.from('student_class_history').select('student_id, from_teacher_id, from_class_name, changed_date');
       var qCon = db.from('admission_consultations').select('id,inquiry_date,branch_id,reg_status').gte('inquiry_date', rs).lte('inquiry_date', re);
+      var qTbh = db.from('teacher_branch_history').select('teacher_id,branch_id,prev_branch_id,from_date');   /* 선생님 분원 이력 */
       var r = await Promise.all([
         qT, fetchAllRows(qSt.order('name').order('id')), fetchAllRows(qNew.order('enrolled_at').order('id')),
-        fetchAllRows(qTr.order('id')), fetchAllRows(qHist.order('id')), fetchAllRows(qCon.order('inquiry_date').order('id'))
+        fetchAllRows(qTr.order('id')), fetchAllRows(qHist.order('id')), fetchAllRows(qCon.order('inquiry_date').order('id')), qTbh
       ]);
       if (r[0].error) throw r[0].error;
-      _tr.data = { teachers: r[0].data || [], students: r[1] || [], newStudents: r[2] || [], transfers: r[3] || [], history: r[4] || [], consults: r[5] || [] };
+      _tr.data = { teachers: r[0].data || [], students: r[1] || [], newStudents: r[2] || [], transfers: r[3] || [], history: r[4] || [], consults: r[5] || [], tbh: (r[6] && r[6].data) || [] };
       try {
         _tr.data.rr = await fetchAllRows(db.from('users')
           .select('id,enrolled_at,created_at,reading_room_yn,reading_room_withdrawn_at,reading_room_last_attend,reading_room_withdraw_reasons,reading_room_cancelled,deleted_at,is_test')
@@ -36636,21 +36719,24 @@ function trCompute(data, years){
           teachers: data.teachers, classes: [],
           allStudents: data.students,
           newStudents: data.newStudents.filter(function(s){ return s.enrolled_at >= ms && s.enrolled_at <= me; }),
-          transfers: data.transfers, history: data.history
+          transfers: data.transfers, history: data.history, tbh: data.tbh || []
         };
         _mrData = d;
         var owner = {};   /* 이 달 입원생의 '입원 당시 담당' 을 한 번만 계산 */
         d.newStudents.forEach(function(s){ owner[s.id] = _mrEnrollOwner(d, s); });
         var per = {};
         data.teachers.forEach(function(t){
-          var rep = mrGetTeacherReport(t.id); if (!rep) return;
-          var bid = t.branch_id || '__none__';
-          var bx = per[bid] || (per[bid] = { start:0, end:0, newPure:0, newCross:0, wdPure:0, wdCross:0, _n:{}, _w:{} });
-          bx.start += rep.startStudents.length; bx.end += rep.endStudents.length;
-          d.newStudents.forEach(function(s){ if (owner[s.id] === t.id && !bx._n[s.id]) { bx._n[s.id] = 1; bx.newPure++; } });
-          rep.myWithdrawn.forEach(function(s){ if (!bx._w[s.id]) { bx._w[s.id] = 1; bx.wdPure++; } });
-          (rep.myIn  || []).forEach(function(x){ if (_mrCountable(x.student) && _mrIsCrossBranch(d, x) && !bx._n[x.student.id]) { bx._n[x.student.id] = 1; bx.newCross++; } });
-          (rep.myOut || []).forEach(function(x){ if (_mrCountable(x.student) && _mrIsCrossBranch(d, x) && !bx._w[x.student.id]) { bx._w[x.student.id] = 1; bx.wdCross++; } });
+          var rep0 = mrGetTeacherReport(t.id); if (!rep0) return;
+          /* [2026-12-23] 그 시점의 선생님 분원으로 쪼개 넣는다(월별 수강인원 분원별 보고서와 같은 _mrSplitByBranch) */
+          _mrSplitByBranch(d, rep0).forEach(function(p){
+            var rep = p.r, bid = p.bId || '__none__';
+            var bx = per[bid] || (per[bid] = { start:0, end:0, newPure:0, newCross:0, wdPure:0, wdCross:0, _n:{}, _w:{} });
+            bx.start += rep.startStudents.length; bx.end += rep.endStudents.length;
+            d.newStudents.forEach(function(s){ if (owner[s.id] === t.id && (!rep._dateOk || rep._dateOk(s.enrolled_at)) && !bx._n[s.id]) { bx._n[s.id] = 1; bx.newPure++; } });
+            rep.myWithdrawn.forEach(function(s){ if (!bx._w[s.id]) { bx._w[s.id] = 1; bx.wdPure++; } });
+            (rep.myIn  || []).forEach(function(x){ if (_mrCountable(x.student) && _mrIsCrossBranch(d, x) && !bx._n[x.student.id]) { bx._n[x.student.id] = 1; bx.newCross++; } });
+            (rep.myOut || []).forEach(function(x){ if (_mrCountable(x.student) && _mrIsCrossBranch(d, x) && !bx._w[x.student.id]) { bx._w[x.student.id] = 1; bx.wdCross++; } });
+          });
         });
         Object.keys(per).forEach(function(k){ delete per[k]._n; delete per[k]._w; });
         var con = {};
