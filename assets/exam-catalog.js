@@ -38,7 +38,8 @@ function scopeText(e){
   var g = e.grade ? '고'+e.grade : (e.school_level==='high' ? '고등 전체' : e.school_level==='middle' ? '중등 전체' : '전체');
   var br = e.branch_ids && e.branch_ids.length ? e.branch_ids.map(brName).join('·') : '전 분원';
   var st = e.student_ids && e.student_ids.length ? ' · 지정 '+e.student_ids.length+'명' : '';
-  return g+' / '+br+st;
+  var mt = e.mentoring_only ? ' · 멘토링만' : '';
+  return g+' / '+br+mt+st;
 }
 function shortTitle(e){
   // 제목에서 "YYYY M월 고N " 앞부분을 떼고 뒤쪽(학평(서울) 국어 화법과 작문)만
@@ -158,8 +159,11 @@ function pubForm(e, bulk){
     + '<div class="frow" style="align-items:flex-start">'+(bulk?'<input type="checkbox" class="xc-ap" data-k="branch_ids">':'')+'<label>공개 분원</label>'
     + '<div style="flex:1"><label class="xc-chk"><input type="checkbox" id="xc-br-all" '+(allBr?'checked':'')+' onchange="xcBrAll(this.checked)"> <b>전 분원</b></label>'
     + '<div class="xc-brs" id="xc-brs" style="'+(allBr?'opacity:.45':'')+'">'+brs+'</div></div></div>'
+    + '<div class="frow">'+(bulk?'<input type="checkbox" class="xc-ap" data-k="mentoring_only">':'')+'<label>참여 조건</label>'
+    + '<label class="xc-chk" style="white-space:nowrap"><input type="checkbox" id="xc-p-mentor" '+(e&&e.mentoring_only?'checked':'')+'> 멘토링(독서실) 참여 학생만</label>'
+    + '<span class="hint">학생 본인 또는 연결된 독서실 계정이 현역이면 참여로 봄</span></div>'
     + (bulk ? '' : '<div class="frow"><label>제목</label><input class="inp" id="xc-p-title" value="'+esc(e.title)+'"></div>')
-    + '<div class="hint" style="margin:4px 0 8px">학년·학교급은 시험지 정보(문항 편집 화면)에서 바꿉니다. 대상 = 베티 참여 학생 중 학년이 맞고 공개 분원에 속한 학생.</div>';
+    + '<div class="hint" style="margin:4px 0 8px">학년·학교급은 시험지 정보(문항 편집 화면)에서 바꿉니다. 대상 = 베티 참여 학생 중 학년이 맞고 공개 분원에 속한 학생(멘토링만 켜면 그중 멘토링 참여자).</div>';
 }
 window.xcBrAll = function(on){ var g=$('xc-brs'); if(g) g.style.opacity = on ? .45 : 1; if(on) Array.prototype.forEach.call(document.querySelectorAll('.xc-br'), function(c){ c.checked=false; }); };
 function readPubForm(bulk){
@@ -169,6 +173,7 @@ function readPubForm(bulk){
   if(want('closes_at')) meta.closes_at = fromLocalInput($('xc-p-close').value);
   if(want('duration_min')){ var d=parseInt($('xc-p-dur').value,10); if(!d||d<1||d>240) throw new Error('제한시간은 1~240분'); meta.duration_min=d; }
   if(want('branch_ids')){ meta.branch_ids = $('xc-br-all').checked ? [] : Array.prototype.filter.call(document.querySelectorAll('.xc-br'), function(c){ return c.checked; }).map(function(c){ return c.value; }); if(!$('xc-br-all').checked && !meta.branch_ids.length) throw new Error('공개 분원을 하나 이상 고르거나 전 분원을 켜세요'); }
+  if(want('mentoring_only')) meta.mentoring_only = !!$('xc-p-mentor').checked;
   if(!bulk){ var t=$('xc-p-title').value.trim(); if(!t) throw new Error('제목을 입력하세요'); meta.title=t; }
   if(meta.opens_at && meta.closes_at && Date.parse(meta.closes_at) <= Date.parse(meta.opens_at)) throw new Error('마감이 공개 시작보다 빠릅니다');
   return meta;
