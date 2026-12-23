@@ -34,7 +34,7 @@
   .tmw { display: inline-flex; align-items: center; gap: 4px; }
   input.tm { width: 72px; text-align: center; font-variant-numeric: tabular-nums; letter-spacing: .5px; }
   .ap { padding: 8px 9px; border-radius: 10px; border: 1.5px solid #cbd5e1; background: #fff; color: #94a3b8; font-size: 12.5px; font-weight: 800; min-width: 44px; }
-  .ap.pm { background: #0f766e; border-color: #0f766e; color: #fff; } .ap.am { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
+  .ap { cursor: pointer; } .ap.on.pm { background: #0f766e; border-color: #0f766e; color: #fff; } .ap.on.am { background: #fef3c7; border-color: #f59e0b; color: #92400e; }   /* 12/23: 오전·오후 두 버튼, 미리 고르지 않는다 */
   input.tm.bad { border-color: #fca5a5; background: #fef2f2; }
   .tr { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .tr .til { color: #94a3b8; font-size: 13px; }
@@ -83,7 +83,7 @@
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-window.SCHEDULE_VERSION = 'v1.4';
+window.SCHEDULE_VERSION = 'v1.4.1';
 var DAY_KO = ['', '월', '화', '수', '목', '금'];
 var _sv = { token: '', data: null, acadCount: {} };
 
@@ -92,16 +92,27 @@ function min2hm(m){ m = Math.max(0, Math.round(m)); return Math.floor(m/60) + '�
 function el(id){ return document.getElementById(id); }
 /* 시간 칸: 글자 입력(숫자 키패드). 기기 시계로 자동 채워지지 않게 type=time 을 쓰지 않는다 */
 /* 시간 위젯: 12시간 숫자 + 오전/오후 토글. 저장은 24시간 HH:MM (CRS.from12/to12) */
+/* 시간 칸 = 숫자 입력 + [오전][오후] 두 버튼. 값이 없으면 어느 쪽도 눌려 있지 않고(12/23 사용자 결정: 기본 선택 없음, 눈으로 보고 누른다),
+   1~12시를 적고 버튼을 안 누르면 시간이 없는 것으로 본다(tmApMissing 가 안내). 13~23시를 치면 24시간으로 읽고 오후가 자동으로 켜진다 */
 function tmInput(attrs, value24, cls){
-  var t = CRS.to12(value24 || '');
-  return '<span class="tmw"><input type="text" class="tm' + (cls ? ' ' + cls : '') + '" inputmode="numeric" placeholder="0:00" maxlength="5" autocomplete="off" data-ap="' + t.ap + '" ' + attrs + ' value="' + esc(t.text) + '">'
-    + '<button type="button" class="ap ' + t.ap + '" onclick="svAp(this)">' + (t.ap === 'am' ? '오전' : '오후') + '</button></span>';
+  var t = CRS.to12(value24 || ''), ap = t.text ? t.ap : '';
+  return '<span class="tmw"><input type="text" class="tm' + (cls ? ' ' + cls : '') + '" inputmode="numeric" placeholder="0:00" maxlength="5" autocomplete="off" data-ap="' + ap + '" ' + attrs + ' value="' + esc(t.text) + '">'
+    + '<button type="button" class="ap am' + (ap === 'am' ? ' on' : '') + '" data-v="am" onclick="svAp(this)">오전</button>'
+    + '<button type="button" class="ap pm' + (ap === 'pm' ? ' on' : '') + '" data-v="pm" onclick="svAp(this)">오후</button></span>';
 }
-function tmGet(inp){ return inp ? CRS.from12(inp.value, inp.getAttribute('data-ap') || 'pm') : ''; }
-function tmSet(inp, v24){ var t = CRS.to12(v24 || ''); inp.value = t.text; inp.setAttribute('data-ap', t.ap); var b = inp.parentNode.querySelector('.ap'); b.className = 'ap ' + t.ap; b.textContent = t.ap === 'am' ? '오전' : '오후'; inp.classList.remove('bad'); }
+function tmNeedsAp(inp){ var sp = CRS.split12(inp.value); return !!(sp && !sp.bad && sp.h >= 1 && sp.h <= 12 && !inp.getAttribute('data-ap')); }
+function tmGet(inp){ if (!inp) return ''; if (tmNeedsAp(inp)) return ''; return CRS.from12(inp.value, inp.getAttribute('data-ap') || 'pm'); }
+function tmSet(inp, v24){
+  var t = CRS.to12(v24 || ''), ap = t.text ? t.ap : '';
+  inp.value = t.text; inp.setAttribute('data-ap', ap); inp.classList.remove('bad');
+  inp.parentNode.querySelectorAll('.ap').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-v') === ap); });
+}
+/* 보이는 시간 칸 중 오전/오후를 안 고른 것이 있는가 */
+function tmApMissing(scope){ return Array.prototype.some.call(scope.querySelectorAll('.tm'), function(i){ return i.offsetParent !== null && tmNeedsAp(i); }); }
 function svAp(btn){
-  var inp = btn.parentNode.querySelector('.tm'), ap = inp.getAttribute('data-ap') === 'am' ? 'pm' : 'am';
-  inp.setAttribute('data-ap', ap); btn.className = 'ap ' + ap; btn.textContent = ap === 'am' ? '오전' : '오후';
+  var inp = btn.parentNode.querySelector('.tm'), ap = btn.getAttribute('data-v');
+  inp.setAttribute('data-ap', ap);
+  btn.parentNode.querySelectorAll('.ap').forEach(function(b){ b.classList.toggle('on', b === btn); });
   var d = +(inp.getAttribute('data-d') || 0); if (d) svSum(d);
 }
 function svTm(inp, d){
@@ -111,7 +122,7 @@ function svTm(inp, d){
 }
 function svTmBlur(inp, d){
   var sp = CRS.split12(inp.value);
-  if (sp && !sp.bad) { var v24 = CRS.from12(inp.value, inp.getAttribute('data-ap') || 'pm'); if (v24) tmSet(inp, v24); }   /* 16:30 → 오후 4:30, 930 → 9:30 */
+  if (sp && !sp.bad) { var v24 = tmGet(inp); if (v24) tmSet(inp, v24); }   /* 16:30 → 오후 4:30(오후 자동), 930 → 9:30 (오전/오후는 눌러야) */
   inp.classList.toggle('bad', !!(sp && sp.bad));
   svSum(d);
 }
@@ -139,7 +150,7 @@ async function svInit(){
 /* ---------- 입력 폼 ---------- */
 function svRenderForm(ans, reopened){
   var h = reopened ? '<div class="notice">✏️ 관리자가 수정할 수 있게 다시 열어 두었습니다. 고친 뒤 다시 제출해 주세요.</div>' : '';
-  h += '<div class="notice ok" style="background:#e0f2fe;color:#075985">제출은 <b>한 번</b>만 할 수 있습니다. 제출 후 고칠 내용이 있으면 학원(데스크)에 말해 주세요.<br>시간은 <b>4:00</b> 처럼 적고 옆의 <b>오전/오후</b> 버튼으로 바꿔 주세요(기본 오후).</div>';
+  h += '<div class="notice ok" style="background:#e0f2fe;color:#075985">제출은 <b>한 번</b>만 할 수 있습니다. 제출 후 고칠 내용이 있으면 학원(데스크)에 말해 주세요.<br>시간은 <b>4:00</b> 처럼 적고 옆의 <b>오전</b>/<b>오후</b> 버튼을 꼭 눌러 주세요.</div>';
   for (var d = 1; d <= 5; d++) {
     var a = ans[String(d)] || {};
     _sv.acadCount[d] = 0;
@@ -214,7 +225,7 @@ function svRefreshDay(d){
 }
 function svSum(d){
   svRefreshDay(d);
-  var o = svReadDay(d), e = o.off ? null : (document.querySelector('#card-' + d + ' .tm.bad') ? '시간은 9:30 처럼 숫자로 적어 주세요.' : CRS.check(o));
+  var o = svReadDay(d), e = o.off ? null : (document.querySelector('#card-' + d + ' .tm.bad') ? '시간은 9:30 처럼 숫자로 적어 주세요.' : (tmApMissing(el('card-' + d)) ? '시간 옆의 오전/오후 버튼을 눌러 주세요.' : CRS.check(o)));
   el('err-' + d).textContent = e || '';
   var lt = (!o.off && !e) ? CRS.lunchText(o) : '';
   el('sum-' + d).textContent = (!o.off && !e) ? '청라관 공부 시간 약 ' + min2hm(CRS.minutes(o)) + (lt ? ' (점심 ' + lt + ' 제외)' : '') : '';
@@ -241,7 +252,7 @@ function svCopy(d, from){
 async function svSubmit(){
   var answers = {}, firstErr = null, came = 0;
   for (var d = 1; d <= 5; d++) {
-    var o = svReadDay(d), e = o.off ? null : (document.querySelector('#card-' + d + ' .tm.bad') ? '시간은 9:30 처럼 숫자로 적어 주세요.' : CRS.check(o));
+    var o = svReadDay(d), e = o.off ? null : (document.querySelector('#card-' + d + ' .tm.bad') ? '시간은 9:30 처럼 숫자로 적어 주세요.' : (tmApMissing(el('card-' + d)) ? '시간 옆의 오전/오후 버튼을 눌러 주세요.' : CRS.check(o)));
     el('err-' + d).textContent = e || '';
     if (e && !firstErr) firstErr = d;
     if (!o.off) came++;
