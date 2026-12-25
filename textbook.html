@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS 교재 아카이브 v0.4</title>
+<title>BMAPS 교재 아카이브 v0.5</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/tus-js-client@4.1.0/dist/tus.min.js"></script>
 <script src="assets/boot-retry.js?v=1"></script>
@@ -164,7 +164,7 @@ const ORDER_ONLY = true;    /* true = 교재 신청만(운영 main 1차 배포: 
 var COVER_EXT = { png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', webp:'image/webp' };
 const { createClient } = supabase;
 const db = createClient(SUPABASE_URL, SUPABASE_KEY);
-window.TEXTBOOK_VERSION = 'v0.4';
+window.TEXTBOOK_VERSION = 'v0.5';
 document.getElementById('tb-ver').textContent = window.TEXTBOOK_VERSION;
 
 var _tb = { user:null, books:[], files:[], uses:[], dls:[], names:{}, branches:{}, tab:'browse', queue:[], running:0, edit:null };
@@ -560,7 +560,7 @@ function odForm(o, keepPending){
     + '<table class="od-grid"><thead><tr><th>순번</th><th>교재명 *</th><th>학년</th><th>내용/레벨</th><th>주차</th><th>부수 *</th><th>확인(명단·메모)</th><th></th></tr></thead><tbody id="od-rows">' + its.map(odRowHtml).join('') + '</tbody>'
     + '<tfoot><tr><td colspan="5" style="text-align:right;font-weight:700">총부수</td><td id="od-sum" style="font-weight:800"></td><td colspan="2"><button class="btn btn-sm" onclick="odAddRow()">+ 행 추가</button></td></tr></tfoot></table>'
     + '<p class="muted" style="margin:6px 0 10px">⧉ 는 그 행을 복사해 아래에 붙입니다(주차가 "n주차" 꼴이면 n+1). 한 신청서에 여러 교재를 섞어도 됩니다.</p>'
-    + '<label>📎 첨부 파일 <span class="muted" style="font-weight:500">(교재·표지 파일, hwp·hwpx·pdf, 파일당 100MB)</span></label>'
+    + '<label>📎 첨부 파일 <span class="muted" style="font-weight:500">(교재·표지 파일, hwp·hwpx·pdf, 파일당 500MB)</span></label>'
     + (ofs.length ? '<div class="files" style="margin-bottom:6px">' + ofs.map(function(f){ return '<div>' + odFileTag(f.kind) + esc(f.file_name) + ' <span class="muted">' + fmtSize(f.size_bytes) + '</span> <button class="btn btn-sm btn-danger" onclick="odFileDelete(\'' + f.id + '\', true)">✕</button></div>'; }).join('') + '</div>' : '')
     + '<div id="od-pend" class="files"></div>'
     + '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0 12px"><select id="od-f-kind" style="width:auto">' + ORD_KINDS.map(function(k){ return '<option>' + k + '</option>'; }).join('') + '</select>'
@@ -573,7 +573,7 @@ function odPendAdd(files){
   var kind = (document.getElementById('od-f-kind') || {}).value || '교재';
   Array.prototype.forEach.call(files || [], function(f){
     var ext = extOf(f.name); if(!ORD_EXT[ext]){ toast(f.name + ': hwp·hwpx·pdf 만 올릴 수 있습니다', true); return; }
-    if(f.size > 104857600){ toast(f.name + ': 100MB 를 넘습니다', true); return; }
+    if(f.size > 524288000){ toast(f.name + ': 500MB 를 넘습니다', true); return; }
     _od.pending.push({ file: f, kind: kind, name: f.name, size: f.size, ext: ext });
   });
   odPendRender();
@@ -586,13 +586,29 @@ async function odUploadPending(oid){ /* 신청서 저장 뒤 첨부 올리기 �
   for(var k = 0; k < _od.pending.length; k++){ var p = _od.pending[k];
     toast('첨부 올리는 중 ' + (k + 1) + '/' + _od.pending.length + ': ' + p.name);
     var fid = crypto.randomUUID(), path = oid + '/' + fid + '.' + p.ext;
-    var up = await db.storage.from(ORD_BUCKET).upload(path, p.file, { contentType: mimeOf(p.ext), cacheControl: '3600', upsert: false });
-    if(up.error){ fail.push(p.name + ': ' + up.error.message); continue; }
+    try { await odTusUpload(path, p, k + 1, _od.pending.length); }   /* v0.5: tus 이어 올리기(500MB 까지, 6MB 조각·끊기면 이어서) */
+    catch(e){ fail.push(p.name + ': ' + ((e && e.message) || e)); continue; }
     var r = await db.from('textbook_order_files').insert({ id: fid, order_id: oid, kind: p.kind, file_name: p.name, storage_path: path, size_bytes: p.size, uploaded_by: _tb.user.id });
     if(r.error){ fail.push(p.name + ': 기록 실패 ' + r.error.message); continue; }
     ok++;
   }
   _od.pending = []; return { ok: ok, fail: fail };
+}
+function odTusUpload(path, p, n, total){ /* 신청 첨부 tus 올리기 — 아카이브 upOne 과 같은 설정, 진행률은 토스트로 */
+  return new Promise(function(resolve, reject){
+    var lastPct = -1;
+    var up = new tus.Upload(p.file, {
+      endpoint: SUPABASE_URL + '/storage/v1/upload/resumable', retryDelays: [0, 1000, 3000, 5000, 10000],
+      headers: { authorization: 'Bearer ' + SUPABASE_KEY, apikey: SUPABASE_KEY },
+      uploadDataDuringCreation: true, removeFingerprintOnSuccess: true,
+      metadata: { bucketName: ORD_BUCKET, objectName: path, contentType: mimeOf(p.ext), cacheControl: '3600' },
+      chunkSize: 6 * 1024 * 1024,
+      onError: function(e){ reject(e); },
+      onProgress: function(sent, tot){ var pct = tot ? Math.floor(sent / tot * 100) : 0; if(pct !== lastPct){ lastPct = pct; toast('첨부 올리는 중 ' + n + '/' + total + ': ' + p.name + ' · ' + pct + '%'); } },
+      onSuccess: function(){ resolve(); }
+    });
+    up.findPreviousUploads().then(function(prev){ if(prev && prev.length) up.resumeFromPreviousUpload(prev[0]); up.start(); }).catch(function(){ up.start(); });
+  });
 }
 async function odFileDownload(fileId){
   try { var d = await api({ action:'order_sign', fileId: fileId }); var a = document.createElement('a'); a.href = d.url; a.download = d.fileName || ''; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); toast('다운로드 시작: ' + (d.fileName || '')); }
