@@ -24,8 +24,9 @@ NOTE = '※ 분원 1곳과 본인 휴대전화 번호를 칠하세요. 이름은
 KINDS = {
     # base, 새 키, 라벨, 세로 블록(X0,X1,top) — 원판 표 선 실측값
     'g12c': dict(key='g12p', label='고1·2용(전화번호)', version='BETY-OMR-g12p-v7', box=(20.1, 102.0, 28.6), erase=(19.0, 27.8, 103.2, 114.0)),
-    'g3c':  dict(key='g3p',  label='고3용(전화번호)',   version='BETY-OMR-g3p-v7',  box=(18.3, 100.2, 27.6), erase=(16.4, 26.8, 100.9, 113.0)),
-    'jk':   dict(key='jkp',  label='준킬러(전화번호)',  version='BETY-OMR-jk p-v7'.replace(' ', ''), horizontal=True),
+    # elective: 선택과목(미적분 ⓐ/확통 ⓑ) 상자 — 12/28 사용자 요청으로 지운다(선택과목은 학생 계정 bety_elective 로 정하므로 답안지에 둘 필요 없음)
+    'g3c':  dict(key='g3p',  label='고3용(전화번호)',   version='BETY-OMR-g3p-v7',  box=(18.3, 100.2, 27.6), erase=(16.4, 26.8, 100.9, 113.0), elective=(195.8, 24.6, 277.8, 45.7)),
+    'jk':   dict(key='jkp',  label='준킬러(전화번호)',  version='BETY-OMR-jk p-v7'.replace(' ', ''), horizontal=True, elective=(192.6, 35.3, 271.2, 55.5)),
 }
 
 
@@ -136,6 +137,10 @@ def main():
         doc = fitz.open(); doc.insert_pdf(src); page = doc[0]
         sh = Sheet(page)
         replace_version(sh, page, forms[base]['version'], m['version'])
+        if m.get('elective'):   # 선택과목 상자: 글자까지 지운다(redaction) — 테두리 선은 흰 상자로 덮는다
+            er = fitz.Rect(*[v * MM for v in m['elective']])
+            page.add_redact_annot(er); page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE)
+            sh.rect(*m['elective'], fill=(1, 1, 1), color=None)
         ident = None
         if m.get('horizontal'):
             phone, branch, ident = horizontal(sh, forms[base])
