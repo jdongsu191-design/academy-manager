@@ -11,7 +11,7 @@ FORMS = json.load(open('assets/omr-forms.json', encoding='utf-8'))
 PDF = {'g12': 'reports/베티_OMR_답안지_고1·2용_인쇄용.pdf', 'g3': 'reports/베티_OMR_답안지_고3용_인쇄용.pdf',
        'g12c': 'reports/베티_OMR_답안지_고1·2용_코드번호_인쇄용.pdf', 'g3c': 'reports/베티_OMR_답안지_고3용_코드번호_인쇄용.pdf',
        'jk': 'reports/베티_OMR_답안지_준킬러_코드번호_인쇄용.pdf',
-       'g12p': 'assets/omr/g12p.pdf', 'g3p': 'assets/omr/g3p.pdf', 'jkp': 'assets/omr/jkp.pdf'}   # 전화번호 양식(2026-12-28)
+       'g12p': 'assets/omr/g12p.pdf', 'jkp': 'assets/omr/jkp.pdf'}   # 전화번호 양식(2026-12-28)
 SHORT_VALS = {'22': '7', '23': '42', '24': '365', '25': '0', '26': '18', '27': '900', '28': '3', '29': '55', '30': '120',
               '9': '7', '10': '42', '11': '365', '12': '0', '13': '18', '17': '900', '18': '3'}   # 준킬러 주관식 9~13·17·18
 
@@ -65,6 +65,5 @@ if __name__ == '__main__':
     make('g12p', 'g12p_blank1', phone='5601·425', branch='R', warp=False)      # 한 칸 빈 번호 → 추정 경로
     make('g12p', 'g12p_nobranch', phone='56019425')                           # 분원 미마킹
     make('g12p', 'g12p_twobranch', phone='56019425', branch='GR')             # 분원 복수
-    make('g3p', 'g3p_pen', phone='79419250', branch='R')
     make('jkp', 'jkp_pen', phone='56019425', branch='C')
     make('jkp', 'jkp_pencil', phone='83319412', branch='H', pencil=True, warp=False)
