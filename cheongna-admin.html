@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 청라관 출결 관리 [v0.7]</title>
+<title>BMAPS · 청라관 출결 관리 [v0.7.1]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <script src="assets/cr-survey-rules.js?v=8"></script>
@@ -167,7 +167,7 @@
 <body>
 <div class="app">
   <div class="topbar">
-    <span class="t">🏢 BMAPS · 청라관 출결 관리</span><span class="v">v0.7</span>
+    <span class="t">🏢 BMAPS · 청라관 출결 관리</span><span class="v">v0.7.1</span>
     <span class="sp"></span>
     <button onclick="window.open('/cheongna.html', '_blank')" title="패드용 키오스크 화면을 새 창으로 엽니다">📱 키오스크 열기</button>
   </div>
@@ -275,9 +275,10 @@
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-window.CHEONGNA_VERSION = 'v0.7';   /* 관리 전용. 키오스크는 cheongna.html(별도 파일) */
+window.CHEONGNA_VERSION = 'v0.7.1';   /* 관리 전용. 키오스크는 cheongna.html(별도 파일) */
 var CR_BRANCH_ID = '79a12fae-74a0-45ae-854d-103caff9c0cc';   /* branches.청라관 — 학생 등록 목록 기본 범위 */
 var DAY_KO = ['일','월','화','수','목','금','토'];
+var CR_LUNCH = [12 * 60, 13 * 60];   /* 고정 점심 — 실제 공부시간에서 자동 제외(스케줄 규칙 CRS 와 같은 값) */
 
 /* ============================================================
    [STATE]
@@ -334,7 +335,13 @@ function judgeDay(sid, date, row){
     var end = co != null ? co : (date === _cr.today ? hm2min(nowHM()) : ci);
     var om = 0; outs.forEach(function(o){ if (o.out) om += Math.max(0, (o.back ? hm2min(o.back) : (date === _cr.today ? hm2min(nowHM()) : hm2min(o.out))) - hm2min(o.out)); });
     r.outMin = om;
-    r.real = Math.max(0, end - ci - (st.out_counts ? om : 0));
+    /* [v0.7.1] 고정 점심 12:00~13:00 자동 제외(사용자 요청 12/28) — 스케줄 규칙(CRS LUNCH)과 같은 시간대를 등원~하원(또는 지금)과 겹치는 만큼 뺀다.
+       그 시간대에 이미 찍힌 외출과 겹치는 분은 중복으로 빼지 않는다(외출 차감이 켜진 경우). */
+    var lunchMin = Math.max(0, Math.min(end, CR_LUNCH[1]) - Math.max(ci, CR_LUNCH[0]));
+    if (lunchMin && st.out_counts) outs.forEach(function(o){ if (!o.out) return; var ob = hm2min(o.out), oe = o.back ? hm2min(o.back) : (date === _cr.today ? hm2min(nowHM()) : ob);
+      lunchMin -= Math.max(0, Math.min(oe, end, CR_LUNCH[1]) - Math.max(ob, ci, CR_LUNCH[0])); });
+    r.lunchMin = Math.max(0, lunchMin);
+    r.real = Math.max(0, end - ci - (st.out_counts ? om : 0) - r.lunchMin);
   }
   if (row && row.excuse) { r.status = 'exc'; r.countPlan = 0; return r; }
   if (!plan) { r.status = ci != null ? (co != null ? 'free' : (open ? 'out' : 'in')) : 'none'; return r; }
@@ -566,7 +573,7 @@ function crRenderWeek(){
       var row = attOf(m.student_id, d), j = judgeDay(m.student_id, d, row);
       plan += j.countPlan; real += j.real;
       var cls = j.status === 'abs' ? 'c-abs' : (j.status === 'exc' ? 'c-exc' : (/late|early/.test(j.status) ? 'c-late' : (j.status === 'free' ? 'c-free' : (!j.plan ? 'c-none' : ''))));
-      var realTxt = row && row.check_in ? hmShort(row.check_in) + '~' + (row.check_out ? hmShort(row.check_out) : '…') + (j.outMin ? ' <span class="muted">외출' + j.outMin + '</span>' : '') : '';
+      var realTxt = row && row.check_in ? hmShort(row.check_in) + '~' + (row.check_out ? hmShort(row.check_out) : '…') + (j.outMin ? ' <span class="muted">외출' + j.outMin + '</span>' : '') + (j.lunchMin ? ' <span class="muted">점심' + j.lunchMin + '</span>' : '') : '';
       return '<td class="day ' + cls + '" onclick="crDayModal(\'' + m.student_id + '\',\'' + d + '\')">'
         + '<div class="plan ' + (j.plan ? '' : 'none') + '">' + (j.plan ? slotsText(j.slots) : '계획 없음') + '</div>'
         + '<div class="real">' + (realTxt || '&nbsp;') + '</div>'
@@ -1072,7 +1079,7 @@ function crRptBuild(m, w){
     var over = j.plan && j.real >= j.plan;
     var io = row && row.check_in ? hmShort(row.check_in) + ' ~ ' + (row.check_out ? hmShort(row.check_out) : '…') : (x.future ? '예정' : '—');
     var tag = (j.status === 'none' || j.status === 'plan') ? '' : judgeTag(j);
-    var outTxt = j.outMin ? ' · 외출 ' + j.outMin + '분' : '';
+    var outTxt = (j.outMin ? ' · 외출 ' + j.outMin + '분' : '') + (j.lunchMin ? ' · 점심 ' + j.lunchMin + '분' : '');
     var zero = j.real ? '' : ' cp-zero';
     return '<div class="cp-day' + zero + '"><span class="cp-d">' + DAY_KO[parseYmd(d).getDay()] + '</span>'
       + '<div class="cp-pl' + (j.plan ? '' : ' cp-none') + '">' + pl + '</div>'
@@ -1088,7 +1095,7 @@ function crRptBuild(m, w){
     + '<span>외출 합계 <b>' + crFmtDur(w.outMin) + '</b></span>'
     + '</div>';
   var note = '※ 계획 공부시간은 학생이 제출한 스케줄 조사(주간 공부 계획) 기준입니다.<br>'
-    + '※ 실제 공부시간은 등원~하원에서 외출시간을 뺀 순공부시간이며, 아직 오지 않은 날은 계획에 포함하지 않습니다.<br>'
+    + '※ 실제 공부시간은 등원~하원에서 외출시간과 점심(12:00~13:00)을 뺀 순공부시간이며, 아직 오지 않은 날은 계획에 포함하지 않습니다.<br>'
     + '※ 반복적인 계획 미이행·지각·무단결석 시 학부모님께 별도 안내드립니다.';
   return '<div class="crpt">'
     + '<div class="cp-h"><div><div class="cp-acad">베스티안 수학학원 청라관</div><div class="cp-ttl">주간 학습 리포트</div></div>'
