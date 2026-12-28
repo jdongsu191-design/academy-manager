@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 베티 OMR [v2.12-list]</title>
+<title>BMAPS · 베티 OMR [v2.13-phone]</title>
 <script src="/assets/preview-as.js?v=1"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
@@ -312,13 +312,13 @@
 <!-- 매일 새벽 5시 자동 새로고침 (공용) -->
 <script src="/auto-reload.js"></script>
 <script src="/assets/app-update.js?v=1"></script>
-<script src="assets/omr-engine.js?v=7.2"></script>
+<script src="assets/omr-engine.js?v=8"></script>
 <script src="assets/pt-eval.js"></script>
 </head>
 <body>
 <div class="bo-top">
   <span class="bo-title">📝 베티 OMR</span>
-  <span class="bo-ver" id="bo-ver">v2.12-list</span>
+  <span class="bo-ver" id="bo-ver">v2.13-phone</span>
   <span class="bo-who" id="bo-who"></span>
   <button class="bo-back" onclick="location.href='index.html'">← BMAPS</button>
 </div>
@@ -623,7 +623,7 @@ const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const { createClient } = supabase;
 const db = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-window.BETY_OMR_VERSION = 'v2.12-list';
+window.BETY_OMR_VERSION = 'v2.13-phone';
 console.log('BETY-OMR build:', window.BETY_OMR_VERSION);
 
 var _bo = { user:null, rounds:[], date:'', exam:null, questions:[], answers:{},
@@ -699,7 +699,7 @@ async function boBoot(){
   try { savedId = localStorage.getItem('savedUserId'); } catch(e){}
   if(!savedId){ boBlock('로그인 정보가 없습니다.<br>BMAPS에서 <b>학생 코드로 로그인</b>한 뒤 다시 들어와주세요.'); return; }
   try {
-    var r = await bmapsFetchUser(db, savedId, 'id,name,role,bety_yn,potential_yn,school,grade,branch_id,student_code');
+    var r = await bmapsFetchUser(db, savedId, 'id,name,role,bety_yn,potential_yn,school,grade,branch_id,student_code,phone');
     if(r.unreachable){ boBlock('서버에 연결하지 못했습니다.<br>잠시 후 다시 시도해 주세요.'); bmapsBootFail(); return; }
     if(r.error || !r.data){ boBlock('계정을 확인할 수 없습니다.'); return; }
     if(r.data.role !== 'student'){
@@ -1920,14 +1920,14 @@ async function boSubmit(auto){
    인식은 assets/omr-engine.js, 칸 좌표는 assets/omr-forms.json. 제출은 기존 start → submit RPC 그대로. */
 var _scan = { forms:null, formKey:null, res:null, img:null };
 function boScanFormKeys(){
-  if(_bo.exam && _bo.exam.level === '준킬러') return ['jk'];   /* 준킬러(18문항)는 전용 양식 하나뿐 */
+  if(_bo.exam && _bo.exam.level === '준킬러') return ['jkp', 'jk'];   /* 준킬러(18문항): 전화번호 양식 · 코드번호 양식 */
   var q16 = (_bo.questions || []).find(function(q){ return q.q_no === 16; });
-  return (q16 && q16.q_type === 'short') ? ['g3c', 'g3'] : ['g12c', 'g12'];
+  return (q16 && q16.q_type === 'short') ? ['g3p', 'g3c', 'g3'] : ['g12p', 'g12c', 'g12'];   /* 2026-12-28 전화번호 양식(p) 추가 */
 }
 function boScanFormKey(){ return boScanFormKeys()[0]; }
 async function boScanForms(){
   if(_scan.forms) return _scan.forms;
-  var r = await fetch('assets/omr-forms.json?v=4'); if(!r.ok) throw new Error('양식 정보를 불러오지 못했습니다');
+  var r = await fetch('assets/omr-forms.json?v=5'); if(!r.ok) throw new Error('양식 정보를 불러오지 못했습니다');
   _scan.forms = await r.json(); return _scan.forms;
 }
 /* 후보 양식마다 인식해 가장 잘 맞는 결과를 고른다(둘 다 실패면 첫 실패 사유) */
@@ -1937,6 +1937,7 @@ function boScanAnalyze(img){
     var res; try { res = OmrEngine.analyze(img, _scan.forms[k], { pxPerMm: 4 }); } catch(e){ res = { ok:false, message: e.message || String(e) }; }
     if(!res.ok){ if(!firstFail) firstFail = res; return; }
     res.formKey = k;
+    if(res.quality.identMiss) return;   /* 양식 표식이 비어 있으면 이 양식이 아니다(준킬러 jkp 표식) */
     /* 맞는 양식은 칸이 제자리에 있어 snapMeanMm ≈0.2mm, 다른 양식은 옆 줄 원에 달라붙어 ≈3mm (fitScore 는 둘이 비슷해 못 가른다) */
     if(!best || (res.quality.snapMeanMm || 0) < (best.quality.snapMeanMm || 0) - 0.3 || (Math.abs((res.quality.snapMeanMm || 0) - (best.quality.snapMeanMm || 0)) <= 0.3 && (res.quality.fitScore || 0) > (best.quality.fitScore || 0))) best = res;
   });
@@ -2019,13 +2020,24 @@ function boScanRender(res){
   document.getElementById('sc-result').scrollIntoView({ behavior:'smooth', block:'start' });
 }
 function boScanCodeCheck(res){
-  if(!res || !res.code) return null;
+  if(!res) return null;
+  if(res.phone) return boScanPhoneCheck(res);
+  if(!res.code) return null;
   var mine = String((_bo.user && _bo.user.student_code) || '').trim(), rd = res.code;
   if(rd.status === 'blank') return { cls: 'w', html: '코드번호 칸이 비어 있습니다. (안 적어도 제출은 됩니다 — 로그인한 <b>' + boEsc(_bo.user.name || '') + '</b> 학생 답안으로 들어갑니다)', ok: true };
   if(!rd.value) return { cls: 'w', html: '코드번호가 또렷하지 않습니다: <b>' + boEsc(rd.read) + '</b>' + (mine ? ' (내 코드 ' + boEsc(mine) + ')' : '') + ' — 다른 학생의 답안지가 아닌지 확인해 주세요.', ok: true };
   if(!mine) return { cls: '', html: '코드번호 <b>' + boEsc(rd.value) + '</b> 로 읽혔습니다. (내 계정에는 아직 코드가 없어 대조하지 못함)', ok: true };
   if(rd.value === mine) return { cls: 'g', html: '코드번호 <b>' + boEsc(rd.value) + '</b> ✓ 내 코드와 일치', ok: true };
   return { cls: 'r', html: '⚠ 코드번호 <b>' + boEsc(rd.value) + '</b> 는 내 코드(' + boEsc(mine) + ')와 다릅니다. <b>다른 학생의 답안지</b>일 수 있어요 — 내 답안지가 맞는지 확인하세요.', ok: false };
+}
+/* 전화번호 양식(2026-12-28): 답안지의 010 뒤 8자리를 로그인한 학생의 users.phone 과 대조 */
+function boScanPhoneCheck(res){
+  var rd = res.phone, mine = String((_bo.user && _bo.user.phone) || '').replace(/\D/g, '').slice(-8), shown = rd.value ? rd.value.slice(0, 4) + '-' + rd.value.slice(4) : '';
+  if(rd.status === 'blank') return { cls: 'w', html: '전화번호 칸이 비어 있습니다. (안 적어도 제출은 됩니다 — 로그인한 <b>' + boEsc(_bo.user.name || '') + '</b> 학생 답안으로 들어갑니다)', ok: true, value: '' };
+  if(!rd.value) return { cls: 'w', html: '전화번호가 또렷하지 않습니다: <b>' + boEsc(rd.read) + '</b> — 다른 학생의 답안지가 아닌지 확인해 주세요.', ok: true, value: rd.read };
+  if(mine.length < 8) return { cls: '', html: '전화번호 <b>' + boEsc(shown) + '</b> 로 읽혔습니다. (내 계정에 전화번호가 없어 대조하지 못함)', ok: true, value: rd.value };
+  if(rd.value === mine) return { cls: 'g', html: '전화번호 <b>' + boEsc(shown) + '</b> ✓ 내 번호와 일치', ok: true, value: rd.value };
+  return { cls: 'r', html: '⚠ 전화번호 <b>' + boEsc(shown) + '</b> 는 내 번호와 다릅니다. <b>다른 학생의 답안지</b>일 수 있어요 — 내 답안지가 맞는지 확인하세요.', ok: false, value: rd.value };
 }
 function boScanEdited(el){ var box = el.closest('.sc-q'); box.className = 'sc-q e'; var sm = box.querySelector('small'); if(sm) sm.textContent = '수정'; else box.insertAdjacentHTML('beforeend', '<small>수정</small>'); }
 function boScanCollect(){
@@ -2046,7 +2058,7 @@ async function boScanSubmit(){
   var cc = boScanCodeCheck(_scan.res);
   var msg = '사진에서 읽은 답으로 제출합니다.\n답 ' + Object.keys(col.payload).length + '문항 · 무응답 ' + col.blanks.length + '문항' + (col.edited ? ' · 직접 고침 ' + col.edited : '')
           + (unresolved.length ? '\n\n⚠ 애매하거나 중복으로 읽힌 문항(' + unresolved.join(', ') + '번)을 확인하지 않았습니다. 그대로 제출할까요?' : '')
-          + (cc && !cc.ok ? '\n\n⚠ 답안지의 코드번호(' + _scan.res.code.value + ')가 내 코드와 다릅니다. 내 답안지가 맞을 때만 제출하세요.' : '') + '\n\n제출하면 수정할 수 없습니다.';
+          + (cc && !cc.ok ? '\n\n⚠ 답안지의 ' + (_scan.res.phone ? '전화번호(' + cc.value + ')가 내 번호' : '코드번호(' + _scan.res.code.value + ')가 내 코드') + '와 다릅니다. 내 답안지가 맞을 때만 제출하세요.' : '') + '\n\n제출하면 수정할 수 없습니다.';
   if(!confirm(msg)) return;
   var btn = document.getElementById('sc-go'); btn.disabled = true; btn.textContent = '제출 중...';
   try {

@@ -3,6 +3,8 @@
         → 호모그래피(mm→px) → 칸마다 채움률 측정(종이 흰색·마크 검정으로 정규화) → 문항별 판정
    양식 정의는 assets/omr-forms.json (칸 중심 mm 좌표). 결과는 window.OmrEngine.analyze(img, form, opts)
    v6: form.code(코드번호 자리 1~8 → ⓪~⑨ 칸)가 있으면 결과 .code {value,digits,status} 를 더하고, quality.fitScore 로 양식 자동 판별을 돕는다
+   v8 (2026-12-28): 전화번호 식별 양식 — form.phone(자리 1~8 → ⓪~⑨, 코드번호와 같은 모양)은 같은 경로로 읽어 결과 .phone 에,
+       form.branch([{v:'G'|'C'|'H'|'R',x,y}] 분원 4택1)는 객관식 한 줄처럼 판정해 .branch {value,status,marks} 에 넣는다. 기존 양식 결과는 그대로
    v7.2: 스캔 전용 — 표식 해 여러 개(4점·3점·2점)를 모두 맞춰 보고 보조 표식·칸 오차로 고름(warnings 'alt')
    v7.1: 복원 쪽은 정방향·180° 둘 다 재 보고 칸 오차 작은 쪽(warnings 'flip')
    v7: opts.allow3 (스캔 PDF 전용) — 귀퉁이 표식이 3개만 온전하면(한 개가 종이 끝에서 잘리거나 없음) 평행사변형으로 네 번째를 복원한다.
@@ -412,8 +414,11 @@
     var groups = [];
     Object.keys(form.choice).forEach(function(qn){ groups.push({ pts: form.choice[qn] }); });
     Object.keys(form.short).forEach(function(qn){ ['백', '십', '일'].forEach(function(pl){ if(form.short[qn][pl]) groups.push({ pts: form.short[qn][pl] }); }); });
-    var codePos = Object.keys(form.code || {}).sort(function(a, b){ return +a - +b; });   /* 코드번호 자리(1~8), 양식에 있을 때만 */
-    codePos.forEach(function(pos){ groups.push({ pts: form.code[pos] }); });
+    var codeSrc = form.code || form.phone || null;   /* v8: 전화번호 칸은 코드번호와 같은 모양(자리 1~8 → ⓪~⑨)이라 같은 경로로 읽는다 */
+    var codePos = Object.keys(codeSrc || {}).sort(function(a, b){ return +a - +b; });   /* 코드번호 자리(1~8), 양식에 있을 때만 */
+    codePos.forEach(function(pos){ groups.push({ pts: codeSrc[pos] }); });
+    var branchPts = Array.isArray(form.branch) && form.branch.length ? form.branch : null;   /* v8: 분원 4택1 */
+    if(branchPts) groups.push({ pts: branchPts });
     groups.forEach(function(G){ var B = blockOffset(G.pts); G.cx = G.pts.reduce(function(a, o){ return a + o.x; }, 0) / G.pts.length; G.cy = G.pts.reduce(function(a, o){ return a + o.y; }, 0) / G.pts.length; G.dx = B.dx; G.dy = B.dy; G.P = B.P; });
     function fitPoly(key){   /* dx 또는 dy = a0 + a1 x + a2 y + a3 x² + a4 xy + a5 y² (x,y 는 mm/100) */
       var use = groups.slice(), coef = null;
@@ -457,7 +462,8 @@
     var measured = { choice: {}, short: {}, code: {} };
     Object.keys(form.choice).forEach(function(qn){ var ms = measureGroup(form.choice[qn]); measured.choice[qn] = form.choice[qn].map(function(o, i){ var m = ms[i]; m.v = o.v; m.q = +qn; m.key = 'q' + qn + ':' + o.v; cells.push(m); return m; }); });
     Object.keys(form.short).forEach(function(qn){ measured.short[qn] = {}; ['백', '십', '일'].forEach(function(pl){ if(!form.short[qn][pl]) return; var msc = measureGroup(form.short[qn][pl]); measured.short[qn][pl] = form.short[qn][pl].map(function(o, i){ var m = msc[i]; m.v = o.v; m.q = +qn; m.key = 'q' + qn + ':' + pl + ':' + o.v; cells.push(m); return m; }); }); });
-    codePos.forEach(function(pos){ var msc = measureGroup(form.code[pos]); measured.code[pos] = form.code[pos].map(function(o, i){ var m = msc[i]; m.v = o.v; m.q = 'code'; m.key = 'code:' + pos + ':' + o.v; cells.push(m); return m; }); });
+    codePos.forEach(function(pos){ var msc = measureGroup(codeSrc[pos]); measured.code[pos] = codeSrc[pos].map(function(o, i){ var m = msc[i]; m.v = o.v; m.q = 'code'; m.key = 'code:' + pos + ':' + o.v; cells.push(m); return m; }); });
+    var measuredBranch = branchPts ? (function(){ var msb = measureGroup(branchPts); return branchPts.map(function(o, i){ var m = msb[i]; m.v = o.v; m.q = 'branch'; m.key = 'branch:' + o.v; cells.push(m); return m; }); })() : null;
     /* 글자별 기준선: 같은 글자(①~⑤ / ⓪~⑨)의 모든 칸 중 아래 35% 지점 값 — 대부분 빈 칸이라 '그 글자의 인쇄 잉크' 가 된다 */
     function pct(arr, p){ var a = arr.slice().sort(function(x, y){ return x - y; }); return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * p))] : 0; }
     var baseC = {}, baseD = {};
@@ -508,6 +514,26 @@
       if(cb === cd.length) cst = 'blank'; else if(cb && cst === 'ok') cst = 'ambiguous';
       code = { value: (cb || cst === 'multi') ? null : cd.join(''), digits: cd, status: cst, read: cd.map(function(d){ return d == null ? '·' : String(d); }).join('') };
     }
+    /* 양식 표식(ident_marks, v8): 인쇄 때부터 채워 둔 검정 원 — 칸 배치가 같은 두 양식(준킬러 jk/jkp)을 가른다.
+       채움률 평균이 낮으면 q.identMiss=true (이 양식의 답안지가 아님). 호출 쪽은 후보 고를 때 identMiss 인 결과를 뒤로 보낸다 */
+    if(Array.isArray(form.ident_marks) && form.ident_marks.length){
+      var idf = form.ident_marks.map(function(m){
+        var pt = apply(H, m.x, m.y), cx = pt[0] + (cfx ? modelAt(cfx, m.x, m.y) : 0), cy = pt[1] + (cfy ? modelAt(cfy, m.x, m.y) : 0);
+        var inner = sampleDisc(g, w, h, cx, cy, rIn * 0.85), paper = ringMean(cx, cy, offOut);
+        return Math.max(0, Math.min(1.2, (paper - inner) / Math.max(1, paper - black)));
+      });
+      q.identFill = +(idf.reduce(function(a, b){ return a + b; }, 0) / idf.length).toFixed(2);
+      q.identMiss = q.identFill < 0.5;
+    }
+    /* 분원(4택1): 인쇄 글자가 없는 빈 동그라미라 글자 기준선 없이 — 이 줄의 두 번째로 낮은 값을 바닥으로 */
+    var branch = null;
+    if(measuredBranch){
+      var fb = measuredBranch.map(function(m){ return m.fill; }), floorB = fb.slice().sort(function(a, b){ return a - b; })[1];
+      var relB = measuredBranch.map(function(m){ return { v: m.v, f: m.fill - floorB, m: m }; });
+      var JB = judge(relB);
+      measuredBranch.forEach(function(m){ var r = relB.find(function(x){ return x.m === m; }); m.rel = r.f; m.on = JB.on.indexOf(r) >= 0; m.amb = !m.on && r.f >= AMB; });
+      branch = { value: (JB.pick && JB.st !== 'multi') ? String(JB.pick.v) : null, status: JB.st, marks: JB.on.map(function(r){ return r.v; }) };
+    }
     q.fitScore = fitN ? +(fitSum / fitN / Math.max(1, white - black)).toFixed(3) : 0;
     q.snapOutliers = outliers;
     var snaps = cells.map(function(c){ return Math.hypot(c.snap[0], c.snap[1]); }); q.snapMeanMm = +(snaps.reduce(function(a, b){ return a + b; }, 0) / Math.max(1, snaps.length)).toFixed(2); q.snapMaxMm = +Math.max.apply(null, snaps.concat([0])).toFixed(2);
@@ -517,7 +543,7 @@
     q.ms = Math.round(performance.now() - t0);
     var counts = { ok: 0, ambiguous: 0, multi: 0, blank: 0 };
     Object.keys(answers).forEach(function(k2){ counts[answers[k2].status]++; });
-    return { ok: true, H: H, Hinv: invert3(H), pxPerMm: pxPerMmX, fiducials: fd, cells: cells, answers: answers, code: code, counts: counts, quality: q, warped: warped, gray: full, black: black, white: white };
+    return { ok: true, H: H, Hinv: invert3(H), pxPerMm: pxPerMmX, fiducials: fd, cells: cells, answers: answers, code: form.code ? code : null, phone: form.phone ? code : null, branch: branch, counts: counts, quality: q, warped: warped, gray: full, black: black, white: white };
     }   /* measure */
   }
 
