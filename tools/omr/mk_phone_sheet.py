@@ -20,13 +20,22 @@ R_MM = 1.45
 BRANCHES = [('G', '개봉'), ('C', '철산'), ('H', '하안'), ('R', '청라')]
 HEAD = '휴대전화 번호 (010 뒤 8자리)'
 NOTE = '※ 분원 1곳과 본인 휴대전화 번호를 칠하세요. 이름은 꼭 손글씨로도 적어 주세요.'
+TITLE_JK = '베티모의고사 · 준킬러'
+
+
+def badge(sh, label):
+    """유의사항 띠 오른쪽 끝에 검정 바탕 흰 글씨로 양식 이름(실전모고/준킬러) — 출력물에서 한눈에 구분(12/28 사용자 요청)"""
+    x0, y0, x1, y1 = 258.5, 10.3, 279.6, 19.6
+    shp = sh.p.new_shape(); shp.draw_rect(sh.R(x0, y0, x1, y1)); shp.finish(color=None, fill=(0, 0, 0)); shp.commit()
+    tw = fitz.TextWriter(sh.p.rect); w = FB.text_length(label, fontsize=10)
+    tw.append(fitz.Point(((x0 + x1) / 2) * MM - w / 2, 16.6 * MM), label, font=FB, fontsize=10); tw.write_text(sh.p, color=(1, 1, 1))
 
 KINDS = {
     # base, 새 키, 라벨, 세로 블록(X0,X1,top) — 원판 표 선 실측값
     # 실전모고: 고1·2용 원판을 고3까지 함께 쓴다(12/28 사용자 결정 — 고3용 양식은 없앰). foot: 하단 꼬리표 글자 교체
-    'g12c': dict(key='g12p', label='실전모고(전화번호)', version='BETY-OMR-g12p-v7', box=(20.1, 102.0, 28.6), erase=(19.0, 27.8, 103.2, 114.0), foot=('고1·2용', '실전모고')),
+    'g12c': dict(key='g12p', label='실전모고(전화번호)', version='BETY-OMR-g12p-v7', box=(20.1, 102.0, 28.6), erase=(19.0, 27.8, 103.2, 114.0), foot=('고1·2용', '실전모고'), name='실전모고', title='베티모의고사 · 실전모고'),
     # elective: 선택과목(미적분 ⓐ/확통 ⓑ) 상자 — 12/28 사용자 요청으로 지운다(선택과목은 학생 계정 bety_elective 로 정하므로 답안지에 둘 필요 없음)
-    'jk':   dict(key='jkp',  label='준킬러(전화번호)',  version='BETY-OMR-jk p-v7'.replace(' ', ''), horizontal=True, elective=(192.6, 35.3, 271.2, 55.5)),
+    'jk':   dict(key='jkp',  label='준킬러(전화번호)',  version='BETY-OMR-jk p-v7'.replace(' ', ''), horizontal=True, elective=(192.6, 35.3, 271.2, 55.5), name='준킬러', title_erase=(124.0, 27.9, 187.7, 32.4), head_erase=(27.5, 24.9, 117.3, 29.1)),
 }
 
 
@@ -55,14 +64,14 @@ class Sheet:
         self.tw.write_text(self.p, color=(0, 0, 0)); self.tw2.write_text(self.p, color=(0.3, 0.3, 0.3))
 
 
-def vertical(sh, X0, X1, T):
+def vertical(sh, X0, X1, T, title):
     """세로형(g12c·g3c): 제목·학교/학년·이름·분원·전화 8열×10행."""
     LAB = 22
     def row(y0, y1, label):
         sh.rect(X0, y0, X1, y1); sh.rect(X0, y0, X0 + LAB, y1, fill=GRAY)
         sh.text(0, (y0 + y1) / 2 + 1.1, label, size=7, font=FB, center=X0 + LAB / 2)
     y = T
-    sh.rect(X0, y, X1, y + 5.3, fill=GRAY); sh.text(0, y + 3.7, "‘베티모의고사’", size=8.5, font=FB, center=(X0 + X1) / 2); y += 5.3
+    sh.rect(X0, y, X1, y + 5.3, fill=GRAY); sh.text(0, y + 3.7, title, size=8.5, font=FB, center=(X0 + X1) / 2); y += 5.3
     row(y, y + 6.0, '학교/학년'); y += 6.0
     row(y, y + 6.0, '이름'); y += 6.0
     row(y, y + 6.4, '분원'); by = y + 3.2
@@ -97,6 +106,8 @@ def horizontal(sh, base_form):
     sh.text(28.3, 28.0, '010 -', size=7, font=FB)
     sh.line(27.3, 47.7, 117.5, 47.7, width=1.3)       # 4자리 | 4자리 구분(굵은 선)
     sh.text(0, 48.6, '-', size=9, font=FB, center=31.1)
+    # 오른쪽 상자 제목 '베티모의고사' → 양식 이름을 붙인다(글자는 main 에서 redaction 으로 지워 둠)
+    sh.rect(124.2, 28.0, 187.5, 32.3, fill=GRAY, color=None); sh.text(0, 31.4, TITLE_JK, size=8.5, font=FB, center=(123.8 + 187.9) / 2)
     # 오른쪽 상자: 학교/학년 32.7~47.9 · 이름 47.9~63.2 → 세 줄
     sh.rect(123.3, 32.4, 188.4, 63.6, fill=(1, 1, 1), color=None)
     LX = 144.5
@@ -146,11 +157,16 @@ def main():
             page.add_redact_annot(er); page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE)
             sh.rect(*m['elective'], fill=(1, 1, 1), color=None)
         ident = None
+        # 지우는 영역의 글자는 redaction 으로 실제 삭제(흰 상자만 덮으면 텍스트 추출에 남는다)
+        for key in ('erase', 'title_erase', 'head_erase'):
+            if m.get(key):
+                page.add_redact_annot(fitz.Rect(*[v * MM for v in m[key]])); page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE)
         if m.get('horizontal'):
             phone, branch, ident = horizontal(sh, forms[base])
         else:
             X0, X1, T = m['box']; sh.rect(*m['erase'], fill=(1, 1, 1), color=None)
-            phone, branch, _ = vertical(sh, X0, X1, T)
+            phone, branch, _ = vertical(sh, X0, X1, T, m['title'])
+        badge(sh, m['name'])
         sh.done()
         out = os.path.join(ROOT, 'assets', 'omr', m['key'] + '.pdf')
         doc.subset_fonts()   # 맑은 고딕 전체(≈15MB)가 들어가지 않게 쓴 글자만 남긴다
