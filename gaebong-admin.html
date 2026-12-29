@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 개봉관 출결 관리 [v0.11-gb]</title>
+<title>BMAPS · 개봉관 출결 관리 [v0.12-gb]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <script src="assets/cr-survey-rules.js?v=8"></script>
@@ -167,7 +167,7 @@
 <body>
 <div class="app">
   <div class="topbar">
-    <span class="t">🏢 BMAPS · 개봉관 출결 관리</span><span class="v">v0.11-gb</span>
+    <span class="t">🏢 BMAPS · 개봉관 출결 관리</span><span class="v">v0.12-gb</span>
     <span class="sp"></span>
     <button onclick="window.open('/gaebong.html', '_blank')" title="패드용 키오스크 화면을 새 창으로 엽니다">📱 키오스크 열기</button>
   </div>
@@ -212,14 +212,17 @@
         </div>
 
         <div class="pane" id="pane-sched">
+          <!-- [v0.12-gb] 학생 목록 + 체크박스 → 고른 유형을 한 번에 적용(사용자 요청 12/29) -->
           <div class="bar">
-            <select id="sch-student" onchange="crSchedPick()"><option value="">학생 선택</option></select>
+            <input type="text" id="sch-q" placeholder="이름 검색" oninput="crSchedRender()">
             <span class="muted">적용 시작(월요일)</span><input type="date" id="sch-from" onchange="crSchedFromChange()">
-            <span class="muted" id="sch-total"></span><span class="muted">· 09:00 등원 체크만</span>
+            <span id="sch-pats" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center"></span>
             <span class="sp" style="flex:1"></span>
-            <button class="btn pri" onclick="crSchedSave()">💾 이 주부터 적용</button>
+            <span class="muted" id="sch-total"></span>
+            <button class="btn pri" onclick="crSchedSave()">💾 선택 학생에 적용</button>
           </div>
-          <div id="sch-editor" class="muted">학생을 고르세요.</div>
+          <div class="muted" style="margin-bottom:8px">학생을 체크하고 유형을 고른 뒤 [선택 학생에 적용]을 누르면 적용 시작 주부터 그 요일 09:00 등원으로 저장됩니다. 같은 주 적용본이 있으면 덮어쓰고, 지난 주 기록은 그대로입니다. [이력]은 그 학생의 적용본 목록입니다.</div>
+          <div id="sch-editor" class="muted">불러오는 중...</div>
           <div id="sch-history" style="margin-top:14px"></div>
         </div>
 
@@ -275,7 +278,7 @@
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-window.GAEBONG_VERSION = 'v0.11-gb';   /* 관리 전용. 키오스크는 gaebong.html(별도 파일). ⚠ 처음엔 tools/cheongna/clone_gaebong.py 가 cheongna-admin.html 에서 찍어 낸 복제본이었으나 v0.9-gb 부터 개봉관 전용(등원 체크만·유형 3종 스케줄)으로 갈라짐 — 공통 수정은 두 파일에 각각 반영 */
+window.GAEBONG_VERSION = 'v0.12-gb';   /* 관리 전용. 키오스크는 gaebong.html(별도 파일). ⚠ 처음엔 tools/cheongna/clone_gaebong.py 가 cheongna-admin.html 에서 찍어 낸 복제본이었으나 v0.9-gb 부터 개봉관 전용(등원 체크만·유형 3종 스케줄)으로 갈라짐 — 공통 수정은 두 파일에 각각 반영 */
 var GB_BRANCH_IDS = ['95f6de68-7cc2-4dd6-b47b-d4126e3da473', '9a5d7926-9af2-4bf3-8bae-0a7b6c679c7d'];   /* branches.개봉 고등·개봉 중등 — 학생 등록 목록 기본 범위 + 데스크 접근 판정 */
 var DAY_KO = ['일','월','화','수','목','금','토'];
 var CR_LUNCH = [12 * 60, 13 * 60];
@@ -659,55 +662,67 @@ async function crDayDelete(id){
 /* ============================================================
    [SCHEDULE EDIT]
 ============================================================ */
+var _gbSchSel = {}, _gbSchHist = null;   /* [v0.12-gb] 체크 상태(검색으로 다시 그려도 유지)·이력을 펼친 학생 */
 function crSchedInit(){
-  var sel = document.getElementById('sch-student'), keep = sel.value;
-  sel.innerHTML = '<option value="">학생 선택</option>' + activeMembers(_cr.today).map(function(m){ return '<option value="' + m.student_id + '">' + esc(m.student.name) + (m.student.grade ? ' (' + esc(m.student.grade) + ')' : '') + '</option>'; }).join('');
-  if (keep) sel.value = keep;
   var f = document.getElementById('sch-from'); if (!f.value) f.value = mondayOf(_cr.today);
-  crSchedPick();
+  var pats = document.getElementById('sch-pats');
+  if (!pats.innerHTML) pats.innerHTML = GB_PATTERNS.map(function(p, i){ return '<label style="font-weight:700;cursor:pointer;white-space:nowrap"><input type="radio" name="sch-pat" value="' + p.key + '"' + (i === 0 ? ' checked' : '') + ' onchange="crSchedTotal()"> ' + p.label + '</label>'; }).join('')
+    + '<label style="cursor:pointer;color:#64748b;white-space:nowrap"><input type="radio" name="sch-pat" value="" onchange="crSchedTotal()"> 계획 없음</label>';
+  crSchedRender();
 }
-function crSchedFromChange(){ var f = document.getElementById('sch-from'); if (f.value) f.value = mondayOf(f.value); crSchedPick(); }
-function crSchedPick(){
-  var sid = document.getElementById('sch-student').value, ed = document.getElementById('sch-editor'), hist = document.getElementById('sch-history');
-  if (!sid) { ed.innerHTML = '<span class="muted">학생을 고르세요.</span>'; hist.innerHTML = ''; document.getElementById('sch-total').textContent = ''; return; }
-  var from = document.getElementById('sch-from').value || mondayOf(_cr.today);
-  var exact = _cr.schedules.find(function(s){ return s.student_id === sid && s.effective_from === from; });
-  var base = exact || schedFor(sid, from);   /* 같은 주 버전이 있으면 그것, 없으면 직전 버전을 바탕으로 */
-  var slots = base ? (base.slots || {}) : {}, curKey = Object.keys(slots).filter(function(d){ return (slots[d] || []).length; }).sort().join('');
-  var h = '<div class="muted" style="margin-bottom:8px">' + (exact ? '이 주에 적용된 스케줄을 고칩니다.' : (base ? md(base.effective_from) + ' 적용본을 바탕으로 새 버전을 만듭니다.' : '새 스케줄입니다.')) + ' 유형을 고르면 해당 요일 ' + GB_IN_TIME + ' 등원으로 저장됩니다.</div><div style="display:flex;gap:18px;flex-wrap:wrap;padding:10px 4px">'
-    + GB_PATTERNS.map(function(p){ return '<label style="font-size:15px;font-weight:700;cursor:pointer"><input type="radio" name="sch-pat" value="' + p.key + '"' + (curKey === p.key ? ' checked' : '') + ' onchange="crSchedTotal()"> ' + p.label + '</label>'; }).join('')
-    + '<label style="font-size:15px;cursor:pointer;color:#64748b"><input type="radio" name="sch-pat" value=""' + (!curKey ? ' checked' : '') + ' onchange="crSchedTotal()"> 계획 없음</label>';
-  ed.innerHTML = h + '</div>';   /* [v0.9-gb] 시간 구간표 대신 유형 3종 */
+function crSchedFromChange(){ var f = document.getElementById('sch-from'); if (f.value) f.value = mondayOf(f.value); crSchedRender(); }
+function crSchedRender(){
+  var ed = document.getElementById('sch-editor'), q = (document.getElementById('sch-q').value || '').trim(), from = document.getElementById('sch-from').value || mondayOf(_cr.today);
+  var list = activeMembers(_cr.today).filter(function(m){ return !q || String(m.student.name).indexOf(q) !== -1; });
+  if (!list.length) { ed.innerHTML = '<div class="muted" style="padding:30px;text-align:center">' + (q ? '검색 결과가 없습니다.' : '등록된 학생이 없습니다. [학생 등록] 탭에서 추가하세요.') + '</div>'; crSchedTotal(); return; }
+  var allOn = list.every(function(m){ return _gbSchSel[m.student_id]; });
+  ed.innerHTML = '<table class="grid"><thead><tr><th><input type="checkbox"' + (allOn ? ' checked' : '') + ' title="보이는 학생 모두" onchange="crSchedCheckAll(this.checked)"></th><th>학생</th><th>학교·학년</th><th>현재 유형</th><th>' + md(from) + ' 주 적용본</th><th></th></tr></thead><tbody>'
+    + list.map(function(m){ var cur = schedFor(m.student_id, _cr.today), at = schedFor(m.student_id, from), exact = _cr.schedules.find(function(x){ return x.student_id === m.student_id && x.effective_from === from; });
+      return '<tr' + (_gbSchHist === m.student_id ? ' style="background:#fef9c3"' : '') + '><td><input type="checkbox"' + (_gbSchSel[m.student_id] ? ' checked' : '') + ' onchange="crSchedCheck(\'' + m.student_id + '\',this.checked)"></td><td><b>' + esc(m.student.name) + '</b></td><td class="muted">' + esc([m.student.school, m.student.grade].filter(Boolean).join(' ')) + '</td>'
+        + '<td>' + (cur ? '<b>' + esc(gbPatternOf(cur.slots)) + '</b> <span class="muted">(' + md(cur.effective_from) + '~)</span>' : '<span class="muted">없음</span>') + '</td>'
+        + '<td>' + (exact ? '<b>' + esc(gbPatternOf(exact.slots)) + '</b> <span class="muted">(이 주 저장본)</span>' : (at ? esc(gbPatternOf(at.slots)) + ' <span class="muted">(' + md(at.effective_from) + '~ 이어짐)</span>' : '<span class="muted">없음</span>')) + '</td>'
+        + '<td><button class="btn sm" onclick="crSchedHist(\'' + m.student_id + '\')">이력</button></td></tr>'; }).join('') + '</tbody></table>';
   crSchedTotal();
+  if (_gbSchHist) crSchedHist(_gbSchHist, true);
+}
+function crSchedCheck(sid, on){ _gbSchSel[sid] = !!on; crSchedTotal(); }
+function crSchedCheckAll(on){ var q = (document.getElementById('sch-q').value || '').trim(); activeMembers(_cr.today).forEach(function(m){ if (!q || String(m.student.name).indexOf(q) !== -1) _gbSchSel[m.student_id] = !!on; }); crSchedRender(); }
+function crSchedHist(sid, keep){
+  var hist = document.getElementById('sch-history'), m = _cr.memberMap[sid];
+  if (!keep && _gbSchHist === sid) { _gbSchHist = null; hist.innerHTML = ''; crSchedRender(); return; }
+  _gbSchHist = sid; if (!keep) { crSchedRender(); return; }
   var list = _cr.schedules.filter(function(s){ return s.student_id === sid; }).sort(function(a,b){ return a.effective_from < b.effective_from ? 1 : -1; });
-  hist.innerHTML = list.length ? '<div class="muted" style="margin-bottom:4px">적용 이력</div><table class="grid"><thead><tr><th>적용 시작</th><th>월</th><th>화</th><th>수</th><th>목</th><th>금</th><th>유형</th><th></th></tr></thead><tbody>'
+  hist.innerHTML = '<div class="muted" style="margin-bottom:4px"><b>' + esc(m ? m.student.name : '') + '</b> 적용 이력 <button class="btn sm" onclick="crSchedHist(\'' + sid + '\')">닫기</button></div>'
+    + (list.length ? '<table class="grid"><thead><tr><th>적용 시작</th><th>월</th><th>화</th><th>수</th><th>목</th><th>금</th><th>유형</th><th></th></tr></thead><tbody>'
     + list.map(function(s){ return '<tr><td>' + md(s.effective_from) + '</td>' + [1,2,3,4,5].map(function(d){ var a = (s.slots || {})[String(d)] || []; return '<td>' + (a.length ? esc(slotsText(a)) : '<span class="muted">—</span>') + '</td>'; }).join('')
-      + '<td><b>' + esc(gbPatternOf(s.slots)) + '</b></td><td><button class="btn sm" onclick="document.getElementById(\'sch-from\').value=\'' + s.effective_from + '\';crSchedPick()">열기</button> <button class="btn sm danger" onclick="crSchedDelete(\'' + s.id + '\')">삭제</button></td></tr>'; }).join('') + '</tbody></table>' : '';
+      + '<td><b>' + esc(gbPatternOf(s.slots)) + '</b></td><td><button class="btn sm danger" onclick="crSchedDelete(\'' + s.id + '\')">삭제</button></td></tr>'; }).join('') + '</tbody></table>' : '<div class="muted">적용본이 없습니다.</div>');
 }
 function crSchedRead(){
-  var el = document.querySelector('input[name=sch-pat]:checked'), key = el ? el.value : '', slots = {};
+  var el = document.querySelector('input[name=sch-pat]:checked'), key = el ? el.value : '';
   var p = GB_PATTERNS.find(function(x){ return x.key === key; });
-  if (p) p.days.forEach(function(d){ slots[String(d)] = [[GB_IN_TIME, GB_IN_TIME]]; });
-  return { slots:slots, total:0, err:null, label: p ? p.label : '계획 없음' };
+  return { slots: gbPatternSlots(key), total:0, err:null, label: p ? p.label : '계획 없음' };
 }
-function crSchedTotal(){ var r = crSchedRead(); document.getElementById('sch-total').innerHTML = '유형 <b>' + esc(r.label) + '</b>'; }
+function crSchedTotal(){ var r = crSchedRead(), n = Object.keys(_gbSchSel).filter(function(k){ return _gbSchSel[k]; }).length; document.getElementById('sch-total').innerHTML = (n ? '선택 <b>' + n + '명</b> → ' : '') + '유형 <b>' + esc(r.label) + '</b>'; }
 async function crSchedSave(){
-  var sid = document.getElementById('sch-student').value, from = document.getElementById('sch-from').value;
-  if (!sid) { alert('학생을 고르세요.'); return; }
+  var from = document.getElementById('sch-from').value, sids = Object.keys(_gbSchSel).filter(function(k){ return _gbSchSel[k] && _cr.memberMap[k]; });
+  if (!sids.length) { alert('학생을 체크하세요.'); return; }
   if (!from) { alert('적용 시작일을 넣으세요.'); return; }
-  var r = crSchedRead(); if (r.err) { alert(r.err); return; }
-  if (!Object.keys(r.slots).length && !confirm('모든 요일이 비어 있습니다. 이 주부터 계획 없음으로 저장할까요?')) return;
-  var row = { student_id: sid, effective_from: from, slots: r.slots, weekly_minutes: r.total, created_by: _cr.user ? _cr.user.id : null };
-  var res = await db.from('gb_schedules').upsert(row, { onConflict: 'student_id,effective_from' });
+  var r = crSchedRead();
+  var names = sids.map(function(k){ return _cr.memberMap[k].student.name; });
+  var over = sids.filter(function(k){ return _cr.schedules.some(function(x){ return x.student_id === k && x.effective_from === from; }); }).length;
+  if (!confirm(sids.length + '명(' + names.slice(0, 5).join(', ') + (names.length > 5 ? ' 외 ' + (names.length - 5) + '명' : '') + ')에게 ' + md(from) + ' 주부터 "' + r.label + '" 을 적용할까요?' + (over ? '\n\n⚠ ' + over + '명은 같은 주 적용본이 있어 덮어씁니다.' : ''))) return;
+  var rows = sids.map(function(k){ return { student_id: k, effective_from: from, slots: r.slots, weekly_minutes: 0, created_by: _cr.user ? _cr.user.id : null }; });
+  var res = await db.from('gb_schedules').upsert(rows, { onConflict: 'student_id,effective_from' });
   if (res.error) { alert('저장 실패: ' + res.error.message); return; }
   var s = await db.from('gb_schedules').select('*').order('effective_from'); _cr.schedules = s.data || _cr.schedules;
-  crSchedPick();
-  alert('✅ ' + md(from) + ' 주부터 적용되는 스케줄을 저장했습니다. (' + r.label + ')');
+  _gbSchSel = {};
+  crSchedRender();
+  alert('✅ ' + sids.length + '명에게 ' + md(from) + ' 주부터 "' + r.label + '" 을 적용했습니다.');
 }
 async function crSchedDelete(id){
   if (!confirm('이 적용본을 삭제할까요? 그 주부터는 직전 적용본이 쓰입니다.')) return;
   var r = await db.from('gb_schedules').delete().eq('id', id); if (r.error) { alert('삭제 실패: ' + r.error.message); return; }
-  _cr.schedules = _cr.schedules.filter(function(s){ return s.id !== id; }); crSchedPick();
+  _cr.schedules = _cr.schedules.filter(function(s){ return s.id !== id; }); crSchedRender();
 }
 
 /* ============================================================
