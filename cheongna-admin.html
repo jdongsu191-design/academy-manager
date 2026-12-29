@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 청라관 출결 관리 [v0.10]</title>
+<title>BMAPS · 청라관 출결 관리 [v0.11]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <script src="assets/cr-survey-rules.js?v=8"></script>
@@ -167,7 +167,7 @@
 <body>
 <div class="app">
   <div class="topbar">
-    <span class="t">🏢 BMAPS · 청라관 출결 관리</span><span class="v">v0.10</span>
+    <span class="t">🏢 BMAPS · 청라관 출결 관리</span><span class="v">v0.11</span>
     <span class="sp"></span>
     <button onclick="window.open('/cheongna.html', '_blank')" title="패드용 키오스크 화면을 새 창으로 엽니다">📱 키오스크 열기</button>
   </div>
@@ -233,6 +233,7 @@
             <select id="sv-filter" onchange="crSurveyRender()"><option value="">전체</option><option value="none">미제출</option><option value="submitted">제출(반영 전)</option><option value="applied">반영됨</option><option value="reopened">다시 열림</option></select>
             <span class="muted" id="sv-stats"></span>
             <span class="sp" style="flex:1"></span>
+            <button class="btn pri" id="sv-add" style="display:none" onclick="crMathAddOpen()">＋ 학생 추가</button>
             <button class="btn" onclick="crSurveyTokenAll()">🔗 미발급 전원 링크 발급</button>
             <button class="btn" onclick="crSurveyCopyAllMsg()">📋 보이는 학생 멘트 모두 복사</button>
             <button class="btn" onclick="crSurveyCopyAll()">🔗 이름·링크만 모두 복사</button>
@@ -279,7 +280,7 @@
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-window.CHEONGNA_VERSION = 'v0.10';   /* 관리 전용. 키오스크는 cheongna.html(별도 파일) */
+window.CHEONGNA_VERSION = 'v0.11';   /* 관리 전용. 키오스크는 cheongna.html(별도 파일) */
 var CR_BRANCH_ID = '79a12fae-74a0-45ae-854d-103caff9c0cc';   /* branches.청라관 — 학생 등록 목록 기본 범위 */
 var DAY_KO = ['일','월','화','수','목','금','토'];
 var CR_LUNCH = [12 * 60, 13 * 60];   /* 고정 점심 — 실제 공부시간에서 자동 제외(스케줄 규칙 CRS 와 같은 값) */
@@ -288,7 +289,7 @@ var CR_LUNCH = [12 * 60, 13 * 60];   /* 고정 점심 — 실제 공부시간에
    [STATE]
 ============================================================ */
 var CR_MAX_SLOTS = 4;   /* 하루 최대 공부 구간 수(조사 반영: 등원~점심, 점심~타학원, 타학원~하원 …) */
-var _cr = { user:null, members:[], memberMap:{}, schedules:[], att:[], surveys:{}, surveysAll:{ regular:{}, math:{} }, settings:{ late_grace_min:10, early_leave_min:10, out_counts:true },
+var _cr = { user:null, members:[], memberMap:{}, schedules:[], att:[], surveys:{}, surveysAll:{ regular:{}, math:{} }, mathTargets:[], mathMap:{}, settings:{ late_grace_min:10, early_leave_min:10, out_counts:true },
             weekStart:null, today:null, tab:'today' };
 
 /* ============================================================
@@ -385,6 +386,9 @@ async function crLoadBase(){
   var sv = await db.from('cr_survey_responses').select('*');
   _cr.surveysAll = { regular:{}, math:{} }; if (!sv.error) (sv.data || []).forEach(function(r){ var k = r.kind === 'math' ? 'math' : 'regular'; _cr.surveysAll[k][r.student_id] = r; });
   _cr.surveys = _cr.surveysAll[_svKind];   /* [v0.10] 조사 함수들은 지금 보고 있는 종류의 표만 본다 */
+  var mt = await db.from('cr_math_targets').select('student_id,survey_token,added_on,note,student:student_id(id,name,school,grade,school_level,phone,status,branch_id)').order('added_on');   /* [v0.11] 수학집중 전용 명단(출결 명단과 별개) */
+  _cr.mathTargets = mt.error ? [] : (mt.data || []).filter(function(x){ return x.student; }).sort(function(a, b){ return String(a.student.name).localeCompare(String(b.student.name), 'ko'); });
+  _cr.mathMap = {}; _cr.mathTargets.forEach(function(x){ _cr.mathMap[x.student_id] = x; });
 }
 function activeMembers(on){ return _cr.members.filter(function(x){ return !x.left_on || x.left_on >= on; }); }
 async function crLoadAtt(from, to){
@@ -868,8 +872,12 @@ async function crMemberRemove(sid){
 /* [v0.10] 조사 종류: regular(기본 방학 스케줄) / math(수학집중 1to5). 같은 링크(토큰)에 &t=math 만 붙고, 응답은 cr_survey_responses.kind 로 나뉜다(사용자 요청 12/29) */
 var _svKind = 'regular';
 var SV_KIND = { regular:{ label:'스케줄 조사', help:'학생에게 링크를 보내면 폰에서 월~금 등원·타학원·하원을 적어 제출합니다(1회). 점심은 12:00~13:00 고정으로 공부 구간에서 빠집니다. 제출 내용을 열어 [반영]하면 점심·타학원을 뺀 공부 구간이 스케줄 새 적용본으로 저장됩니다. 학생이 고치려면 [다시 열기] 뒤 같은 링크에서 재제출합니다.' },
-                math:{ label:'스케줄 조사(수학집중)', help:'수학집중(1to5) 프로그램용 조사입니다. 링크는 기본 조사와 같은 토큰에 &t=math 가 붙어 따로 발급할 필요가 없고, 응답은 기본 조사와 별도로 쌓입니다. 학생 페이지에는 필수 프로그램·오후 1~5시(어려우면 오전 9시~오후 1시 또는 오후 5시 이후) 안내가 뜹니다. [반영]하면 기본 조사와 같은 방식으로 스케줄 적용본이 됩니다.' } };
-function crSurveyKind(k){ _svKind = k; _cr.surveys = (_cr.surveysAll || { regular:{}, math:{} })[k]; var h = document.getElementById('sv-help'); if (h) h.textContent = SV_KIND[k].help; }
+                math:{ label:'스케줄 조사(수학집중)', help:'수학집중(1to5) 프로그램용 조사입니다. 명단은 출결 명단과 별개로 [＋ 학생 추가]로 꾸리며(독서실 학생이 아니어도 됨), 링크·응답도 기본 조사와 별도입니다. 학생 페이지에는 필수 프로그램·오후 1~5시(어려우면 오전 9시~오후 1시 또는 오후 5시 이후) 안내가 뜹니다. [반영]하면 기본 조사와 같은 방식으로 스케줄 적용본이 됩니다.' } };
+function crSurveyKind(k){ _svKind = k; _cr.surveys = (_cr.surveysAll || { regular:{}, math:{} })[k]; var h = document.getElementById('sv-help'); if (h) h.textContent = SV_KIND[k].help; var ab = document.getElementById('sv-add'); if (ab) ab.style.display = k === 'math' ? '' : 'none'; }
+/* [v0.11] 명단은 종류마다 다르다: 기본 조사 = 출결 명단(cr_members 재원), 수학집중 = cr_math_targets(사용자 결정 12/29). 토큰도 각 표에 */
+function svRoster(){ return _svKind === 'math' ? _cr.mathTargets : activeMembers(_cr.today); }
+function svMember(sid){ return _svKind === 'math' ? _cr.mathMap[sid] : _cr.memberMap[sid]; }
+function svTokenTable(){ return _svKind === 'math' ? 'cr_math_targets' : 'cr_members'; }
 function crSurveyUrl(tok){ return location.origin + location.pathname.replace(/[^/]*$/, '') + 'schedule.html?k=' + tok + (_svKind === 'math' ? '&t=math' : ''); }
 function crSurveyNewToken(){ var a = new Uint8Array(12); crypto.getRandomValues(a); return Array.from(a).map(function(x){ return x.toString(16).padStart(2, '0'); }).join(''); }
 function crSurveyStatus(sid){ var r = _cr.surveys[sid]; return r ? r.status : 'none'; }
@@ -889,39 +897,40 @@ function crSurveyDayText(sid, dow){
 }
 function crSurveyList(){
   var q = (document.getElementById('sv-q').value || '').trim(), f = document.getElementById('sv-filter').value;
-  return activeMembers(_cr.today).filter(function(m){ return (!q || String(m.student.name).indexOf(q) !== -1) && (!f || crSurveyStatus(m.student_id) === f); });
+  return svRoster().filter(function(m){ return (!q || String(m.student.name).indexOf(q) !== -1) && (!f || crSurveyStatus(m.student_id) === f); });
 }
 function crSurveyRender(){
   var w = document.getElementById('sv-wrap'), list = crSurveyList();
-  var all = activeMembers(_cr.today), cnt = { none:0, submitted:0, applied:0, reopened:0 };
+  var all = svRoster(), cnt = { none:0, submitted:0, applied:0, reopened:0 };
   all.forEach(function(m){ cnt[crSurveyStatus(m.student_id)]++; });
-  document.getElementById('sv-stats').textContent = '재원 ' + all.length + '명 · 미제출 ' + cnt.none + ' · 제출 ' + cnt.submitted + ' · 반영 ' + cnt.applied + ' · 다시 열림 ' + cnt.reopened;
-  if (!list.length) { w.innerHTML = '<div class="muted" style="padding:30px;text-align:center">해당 학생이 없습니다.</div>'; return; }
+  document.getElementById('sv-stats').textContent = (_svKind === 'math' ? '명단 ' : '재원 ') + all.length + '명 · 미제출 ' + cnt.none + ' · 제출 ' + cnt.submitted + ' · 반영 ' + cnt.applied + ' · 다시 열림 ' + cnt.reopened;
+  if (!list.length) { w.innerHTML = '<div class="muted" style="padding:30px;text-align:center">' + (_svKind === 'math' && !all.length ? '수학집중 명단이 비어 있습니다. [＋ 학생 추가]로 대상 학생을 넣으세요.' : '해당 학생이 없습니다.') + '</div>'; return; }
   w.innerHTML = '<table class="grid"><thead><tr><th>학생</th><th>학교·학년</th><th>조사 링크</th><th>상태</th><th>제출</th><th>요약</th><th></th></tr></thead><tbody>'
     + list.map(function(m){
       var sid = m.student_id, r = _cr.surveys[sid], st = crSurveyStatus(sid);
       var link = m.survey_token ? '<button class="btn sm" title="안내 멘트 + 링크" onclick="crSurveyCopy(\'' + sid + '\')">📋 멘트 복사</button> <button class="btn sm" title="링크 주소만" onclick="crSurveyCopyLink(\'' + sid + '\')">🔗</button> <button class="btn sm" title="새 링크를 만들면 옛 링크는 못 씁니다" onclick="crSurveyToken(\'' + sid + '\', true)">↻</button>' : '<button class="btn sm pri" onclick="crSurveyToken(\'' + sid + '\')">🔗 발급</button>';
       var summary = r ? [1,2,3,4,5].map(function(d){ var a = (r.answers || {})[String(d)]; return DAY_KO[d] + ' ' + (!a ? '—' : (a.off ? '×' : a['in'] + '~' + a.out)); }).join(' / ') : '';
-      var acts = r ? '<button class="btn sm pri" onclick="crSurveyView(\'' + sid + '\')">' + (st === 'applied' ? '보기' : '보기·반영') + '</button> ' + (st === 'reopened' ? '' : '<button class="btn sm" onclick="crSurveyReopen(\'' + sid + '\')">다시 열기</button>') : '';
+      var acts = (r ? '<button class="btn sm pri" onclick="crSurveyView(\'' + sid + '\')">' + (st === 'applied' ? '보기' : '보기·반영') + '</button> ' + (st === 'reopened' ? '' : '<button class="btn sm" onclick="crSurveyReopen(\'' + sid + '\')">다시 열기</button>') : '')
+        + (_svKind === 'math' ? ' <button class="btn sm danger" title="수학집중 명단에서 빼기" onclick="crMathRemove(\'' + sid + '\')">빼기</button>' : '');
       return '<tr><td><b>' + esc(m.student.name) + '</b></td><td class="muted">' + esc([m.student.school, m.student.grade].filter(Boolean).join(' ')) + '</td><td style="white-space:nowrap">' + link + '</td><td>' + crSurveyTag(st) + '</td>'
         + '<td class="muted" style="white-space:nowrap">' + (r ? crSurveyWhen(r.submitted_at) : '') + '</td><td class="muted" style="font-size:11.5px">' + esc(summary) + '</td><td style="white-space:nowrap">' + acts + '</td></tr>';
     }).join('') + '</tbody></table>';
 }
 async function crSurveyToken(sid, renew){
-  var m = _cr.memberMap[sid]; if (!m) return;
+  var m = svMember(sid); if (!m) return;
   if (renew && !confirm(m.student.name + ' 링크를 새로 만들까요? 이미 보낸 옛 링크는 더 이상 열리지 않습니다.')) return;
   var tok = crSurveyNewToken();
-  var r = await db.from('cr_members').update({ survey_token: tok }).eq('student_id', sid);
+  var r = await db.from(svTokenTable()).update({ survey_token: tok }).eq('student_id', sid);
   if (r.error) { alert('발급 실패: ' + r.error.message); return; }
   m.survey_token = tok; crSurveyRender();
   crSurveyCopy(sid);
 }
 async function crSurveyTokenAll(){
-  var todo = activeMembers(_cr.today).filter(function(m){ return !m.survey_token; });
+  var todo = svRoster().filter(function(m){ return !m.survey_token; });
   if (!todo.length) { alert('미발급 학생이 없습니다.'); return; }
   if (!confirm(todo.length + '명에게 조사 링크를 발급할까요?')) return;
   var fail = 0;
-  for (var i = 0; i < todo.length; i++) { var tok = crSurveyNewToken(); var r = await db.from('cr_members').update({ survey_token: tok }).eq('student_id', todo[i].student_id); if (r.error) fail++; else todo[i].survey_token = tok; }
+  for (var i = 0; i < todo.length; i++) { var tok = crSurveyNewToken(); var r = await db.from(svTokenTable()).update({ survey_token: tok }).eq('student_id', todo[i].student_id); if (r.error) fail++; else todo[i].survey_token = tok; }
   crSurveyRender();
   alert('✅ ' + (todo.length - fail) + '명 발급' + (fail ? ' · 실패 ' + fail : '') + '. [보이는 학생 멘트 모두 복사]로 한 번에 복사할 수 있습니다.');
 }
@@ -944,8 +953,8 @@ function crSurveyMsg(name, url){
     + ' - 스케쥴이 접수 된 후 수정을 원할 경우 담당선생님 및 데스크에 이야기 해야 합니다.\n'
     + ' - 접수된 스케쥴을 바탕으로 방학 간 출결을 체크합니다.';
 }
-function crSurveyCopy(sid){ var m = _cr.memberMap[sid]; if (!m || !m.survey_token) return; crCopyText(crSurveyMsg(m.student.name, crSurveyUrl(m.survey_token)), m.student.name + ' 학생 안내 멘트(링크 포함)를 복사했습니다.'); }
-function crSurveyCopyLink(sid){ var m = _cr.memberMap[sid]; if (!m || !m.survey_token) return; crCopyText(crSurveyUrl(m.survey_token), m.student.name + ' 학생 조사 링크만 복사했습니다.'); }
+function crSurveyCopy(sid){ var m = svMember(sid); if (!m || !m.survey_token) return; crCopyText(crSurveyMsg(m.student.name, crSurveyUrl(m.survey_token)), m.student.name + ' 학생 안내 멘트(링크 포함)를 복사했습니다.'); }
+function crSurveyCopyLink(sid){ var m = svMember(sid); if (!m || !m.survey_token) return; crCopyText(crSurveyUrl(m.survey_token), m.student.name + ' 학생 조사 링크만 복사했습니다.'); }
 function crSurveyCopyAll(){
   var list = crSurveyList().filter(function(m){ return m.survey_token; });
   if (!list.length) { alert('링크가 발급된 학생이 없습니다.'); return; }
@@ -958,7 +967,7 @@ function crSurveyCopyAllMsg(){
 }
 function crSurveyNextMonday(){ var d = parseYmd(_cr.today); d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7)); return ymd(d); }
 function crSurveyView(sid){
-  var m = _cr.memberMap[sid], r = _cr.surveys[sid]; if (!m || !r) return;
+  var m = svMember(sid), r = _cr.surveys[sid]; if (!m || !r) return;
   var ex = document.getElementById('cr-modal'); if (ex) ex.remove();
   var ans = r.answers || {}, total = 0;
   var rows = [1,2,3,4,5].map(function(d){
@@ -973,6 +982,7 @@ function crSurveyView(sid){
     + '<div class="muted" style="margin-bottom:6px">' + crSurveyTag(r.status) + ' · 제출 ' + crSurveyWhen(r.submitted_at) + (r.applied_at ? ' · 반영 ' + crSurveyWhen(r.applied_at) : '') + (cur ? ' · 현재 스케줄 주 ' + min2hm(cur.weekly_minutes) + ' (' + md(cur.effective_from) + '~)' : ' · 현재 스케줄 없음') + '</div>'
     + '<table class="svt"><thead><tr><th style="width:36px">요일</th><th>학생이 적은 내용</th><th>→ 공부 구간(반영될 계획)</th></tr></thead><tbody>' + rows + '</tbody></table>'
     + '<div class="muted">주 계획 합계 <b style="color:#0f766e">' + min2hm(total) + '</b>. 점심(12:00~13:00 고정)·타학원 시간은 구간 사이로 남아 외출로 세지 않습니다. 반영 뒤 🗓 스케줄 탭에서 손볼 수 있습니다.</div>'
+    + (_svKind === 'math' && !_cr.memberMap[sid] ? '<div class="muted" style="color:#b45309;margin-top:4px">⚠ 출결 명단(👥 학생)에 없는 학생입니다. 반영하면 스케줄 적용본은 저장되지만, 출결 판정은 명단에 등록한 뒤부터 씁니다.</div>' : '')
     + '<div class="frow" style="margin-top:12px"><span>적용 시작</span><span><input type="date" id="sv-from" value="' + crSurveyNextMonday() + '" style="width:170px" onchange="this.value=this.value?mondayOf(this.value):this.value"> <span class="muted">월요일 기준 · 기본 다음 주</span></span></div>'
     + '</div><div class="mfoot"><button class="btn" onclick="document.getElementById(\'cr-modal\').remove()">닫기</button>'
     + '<button class="btn" onclick="crSurveyEdit(\'' + sid + '\')">✎ 수정</button><button class="btn danger" onclick="crSurveyDelete(\'' + sid + '\')">🗑 조사 삭제</button><span style="flex:1"></span>'
@@ -981,7 +991,7 @@ function crSurveyView(sid){
   document.body.appendChild(el);
 }
 async function crSurveyApply(sid){
-  var m = _cr.memberMap[sid], r = _cr.surveys[sid]; if (!m || !r) return;
+  var m = svMember(sid), r = _cr.surveys[sid]; if (!m || !r) return;
   var from = document.getElementById('sv-from').value; if (!from) { alert('적용 시작일을 넣으세요.'); return; }
   from = mondayOf(from);
   var slots = {}, total = 0, ans = r.answers || {};
@@ -1000,11 +1010,62 @@ async function crSurveyApply(sid){
   alert('✅ ' + m.student.name + ' · ' + md(from) + ' 주부터 적용되는 스케줄을 저장했습니다. (주 ' + min2hm(total) + ')');
 }
 async function crSurveyReopen(sid){
-  var m = _cr.memberMap[sid], r = _cr.surveys[sid]; if (!m || !r) return;
+  var m = svMember(sid), r = _cr.surveys[sid]; if (!m || !r) return;
   if (!confirm(m.student.name + ' 학생이 같은 링크에서 다시 제출할 수 있게 열까요?\n이미 반영한 스케줄은 그대로 남고, 재제출 뒤 다시 [반영]해야 바뀝니다.')) return;
   var up = await db.from('cr_survey_responses').update({ status: 'reopened' }).eq('id', r.id);
   if (up.error) { alert('실패: ' + up.error.message); return; }
   r.status = 'reopened'; crSurveyRender();
+}
+
+/* ---- [v0.11] 수학집중 명단 추가·빼기 — 학생 등록 창과 같은 틀(청라관 학생 기본, 다른 분원 토글), 코드 없음. 추가하면 링크 토큰도 바로 만든다 ---- */
+var _mtRows = [], _mtSel = {};
+function crMathAddOpen(){
+  var ex = document.getElementById('cr-modal'); if (ex) ex.remove();
+  var el = document.createElement('div'); el.className = 'modal'; el.id = 'cr-modal';
+  el.innerHTML = '<div class="mbox"><div class="mhead"><b>＋ 수학집중 명단에 추가</b><button class="btn sm" onclick="document.getElementById(\'cr-modal\').remove()">✕</button></div><div class="mbody">'
+    + '<div class="bar"><input type="text" id="mt-q" placeholder="이름 검색" oninput="crMathAddRender()"><label class="muted"><input type="checkbox" id="mt-all" onchange="crMathAddLoad()"> 다른 분원 학생도</label></div>'
+    + '<div class="muted" style="margin-bottom:6px">출결 명단과 무관하게 고를 수 있습니다. 추가하면 조사 링크가 바로 발급됩니다.</div>'
+    + '<div id="mt-list" class="muted">불러오는 중...</div></div>'
+    + '<div class="mfoot"><span class="muted" id="mt-cnt"></span><span style="flex:1"></span><button class="btn" onclick="document.getElementById(\'cr-modal\').remove()">취소</button><button class="btn pri" onclick="crMathAddSelected()">✅ 선택 학생 추가</button></div></div>';
+  el.addEventListener('click', function(e){ if (e.target === el) el.remove(); });
+  document.body.appendChild(el);
+  _mtSel = {};
+  crMathAddLoad();
+}
+async function crMathAddLoad(){
+  var all = document.getElementById('mt-all').checked;
+  var q = db.from('users').select('id,name,school,grade,branch_id').eq('role','student').eq('status','active').is('deleted_at', null).order('name');
+  if (!all) q = q.eq('branch_id', CR_BRANCH_ID);
+  var r = await q; _mtRows = (r.data || []).filter(function(u){ return !_cr.mathMap[u.id]; });
+  crMathAddRender();
+}
+function crMathAddRender(){
+  var q = (document.getElementById('mt-q').value || '').trim(), box = document.getElementById('mt-list');
+  var list = _mtRows.filter(function(u){ return !q || String(u.name).indexOf(q) !== -1; }).slice(0, 80);
+  box.innerHTML = list.length ? '<table class="grid"><thead><tr><th></th><th>학생</th><th>학교·학년</th><th>출결 명단</th></tr></thead><tbody>' + list.map(function(u){
+      return '<tr><td><input type="checkbox"' + (_mtSel[u.id] ? ' checked' : '') + ' onchange="_mtSel[\'' + u.id + '\']=this.checked;crMathAddCount()"></td><td><b>' + esc(u.name) + '</b></td><td class="muted">' + esc([u.school, u.grade].filter(Boolean).join(' ')) + '</td><td class="muted">' + (_cr.memberMap[u.id] ? '있음' : '') + '</td></tr>'; }).join('') + '</tbody></table>'
+    : '<div class="muted" style="padding:20px;text-align:center">추가할 학생이 없습니다.</div>';
+  crMathAddCount();
+}
+function crMathAddCount(){ var el = document.getElementById('mt-cnt'); if (!el) return; var n = Object.keys(_mtSel).filter(function(k){ return _mtSel[k]; }).length; el.textContent = n ? '선택 ' + n + '명' : ''; }
+async function crMathAddSelected(){
+  var ids = Object.keys(_mtSel).filter(function(k){ return _mtSel[k]; });
+  if (!ids.length) { alert('추가할 학생을 체크하세요.'); return; }
+  var rows = ids.map(function(id){ return { student_id: id, survey_token: crSurveyNewToken(), added_by: _cr.user ? _cr.user.id : null }; });
+  var r = await db.from('cr_math_targets').insert(rows);
+  if (r.error) { alert('추가 실패: ' + r.error.message); return; }
+  await crLoadBase(); crSurveyRender();
+  document.getElementById('cr-modal').remove();
+  alert('✅ ' + ids.length + '명을 수학집중 명단에 추가했습니다. 링크도 발급됐습니다.');
+}
+async function crMathRemove(sid){
+  var m = _cr.mathMap[sid]; if (!m) return;
+  var r = _cr.surveysAll.math[sid];
+  if (!confirm(m.student.name + ' 학생을 수학집중 명단에서 뺄까요?' + (r ? '\n제출된 수학집중 조사 응답도 함께 지워집니다.' : '') + '\n출결 명단·기본 조사·이미 반영된 스케줄은 그대로입니다.')) return;
+  if (r) { var d1 = await db.from('cr_survey_responses').delete().eq('id', r.id); if (d1.error) { alert('응답 삭제 실패: ' + d1.error.message); return; } }
+  var d2 = await db.from('cr_math_targets').delete().eq('student_id', sid);
+  if (d2.error) { alert('실패: ' + d2.error.message); return; }
+  await crLoadBase(); crSurveyRender();
 }
 
 /* ---- 관리자 수정: 학생 페이지와 같은 항목·같은 규칙(CRS). 저장하면 answers 만 바뀌고, 반영돼 있던 건 '제출' 상태로 돌아가 다시 [반영]해야 한다 ---- */
@@ -1025,7 +1086,7 @@ function _seTmIn(inp, d){ var v = CRS.typing12(inp.value); if (v !== inp.value) 
 function _seTmBlur(inp, d){ var sp = CRS.split12(inp.value); if (sp && !sp.bad) { var v24 = _seGet(inp); if (v24) _seSet(inp, v24); } inp.classList.toggle('bad', !!(sp && sp.bad)); crSeSum(d); }
 function _seTmAttrs(d){ return ' data-d="' + d + '" oninput="_seTmIn(this,' + d + ')" onblur="_seTmBlur(this,' + d + ')"'; }
 function crSurveyEdit(sid){
-  var m = _cr.memberMap[sid], r = _cr.surveys[sid]; if (!m || !r) return;
+  var m = svMember(sid), r = _cr.surveys[sid]; if (!m || !r) return;
   var ex = document.getElementById('cr-modal'); if (ex) ex.remove();
   var ans = r.answers || {}, h = '';
   for (var d = 1; d <= 5; d++) {
@@ -1094,7 +1155,7 @@ async function crSeSave(sid){
   await crLoadBase(); crSurveyRender(); crSurveyView(sid);
 }
 async function crSurveyDelete(sid){
-  var m = _cr.memberMap[sid], r = _cr.surveys[sid]; if (!m || !r) return;
+  var m = svMember(sid), r = _cr.surveys[sid]; if (!m || !r) return;
   if (!confirm(m.student.name + ' 학생의 조사 제출 내용을 완전히 삭제할까요?\n\n· 같은 링크를 다시 열면 처음부터 새로 제출할 수 있습니다.\n· 이미 반영한 스케줄 적용본은 남습니다(🗓 스케줄 탭에서 따로 삭제).')) return;
   var dl = await db.from('cr_survey_responses').delete().eq('id', r.id);
   if (dl.error) { alert('삭제 실패: ' + dl.error.message); return; }
