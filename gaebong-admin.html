@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 개봉관 출결 관리 [v0.10-gb]</title>
+<title>BMAPS · 개봉관 출결 관리 [v0.11-gb]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <script src="assets/cr-survey-rules.js?v=8"></script>
@@ -167,7 +167,7 @@
 <body>
 <div class="app">
   <div class="topbar">
-    <span class="t">🏢 BMAPS · 개봉관 출결 관리</span><span class="v">v0.10-gb</span>
+    <span class="t">🏢 BMAPS · 개봉관 출결 관리</span><span class="v">v0.11-gb</span>
     <span class="sp"></span>
     <button onclick="window.open('/gaebong.html', '_blank')" title="패드용 키오스크 화면을 새 창으로 엽니다">📱 키오스크 열기</button>
   </div>
@@ -250,7 +250,7 @@
         <div class="pane" id="pane-settings">
           <div class="frow"><span>지각 허용</span><span><input type="number" id="set-late" min="0" max="60" style="width:90px"> 분 — 09:00 + 이 시간까지 정상, 넘으면 지각</span></div>
           <div class="frow" style="display:none"><span>조퇴 기준</span><span><input type="number" id="set-early" min="0" max="60" style="width:90px"> 분 — 계획 종료 − 이 시간 이전 하원이면 조퇴</span></div>
-          <div class="frow"><span>외출 차감</span><span><label><input type="checkbox" id="set-out"> 외출 시간을 실제 공부시간에서 뺀다</label></span></div>
+          <div class="frow"><span>외출 차감</span><span><label><input type="checkbox" id="set-out"> 외출 시간을 실제 공부시간에서 뺀다</label> <span class="muted">(사유 '베스티안'은 이 설정과 무관하게 항상 뺌)</span></span></div>
           <button class="btn pri" onclick="crSettingsSave()">💾 저장</button>
           <div class="muted" style="margin-top:12px">개봉관은 09:00 등원 기준으로 지각만 보고 조퇴는 없습니다. 공부시간은 등원~하원에서 외출(설정)과 점심 12:00~13:00 을 뺀 값입니다. 영업일은 새벽 1시 10분까지 전날로 봅니다.</div>
         </div>
@@ -275,13 +275,14 @@
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-window.GAEBONG_VERSION = 'v0.10-gb';   /* 관리 전용. 키오스크는 gaebong.html(별도 파일). ⚠ 처음엔 tools/cheongna/clone_gaebong.py 가 cheongna-admin.html 에서 찍어 낸 복제본이었으나 v0.9-gb 부터 개봉관 전용(등원 체크만·유형 3종 스케줄)으로 갈라짐 — 공통 수정은 두 파일에 각각 반영 */
+window.GAEBONG_VERSION = 'v0.11-gb';   /* 관리 전용. 키오스크는 gaebong.html(별도 파일). ⚠ 처음엔 tools/cheongna/clone_gaebong.py 가 cheongna-admin.html 에서 찍어 낸 복제본이었으나 v0.9-gb 부터 개봉관 전용(등원 체크만·유형 3종 스케줄)으로 갈라짐 — 공통 수정은 두 파일에 각각 반영 */
 var GB_BRANCH_IDS = ['95f6de68-7cc2-4dd6-b47b-d4126e3da473', '9a5d7926-9af2-4bf3-8bae-0a7b6c679c7d'];   /* branches.개봉 고등·개봉 중등 — 학생 등록 목록 기본 범위 + 데스크 접근 판정 */
 var DAY_KO = ['일','월','화','수','목','금','토'];
 var CR_LUNCH = [12 * 60, 13 * 60];
 /* [v0.9-gb] 개봉관은 09:00 등원 기준(사용자 결정 12/29). 스케줄은 유형 3종 — 해당 요일에 ['09:00','09:00'] 1구간으로 저장(표 구조는 청라관과 동일).
    [v0.10-gb] 외출·하원은 기록하고 공부시간(등원~하원−외출−점심)을 센다. 조퇴·계획시간·스케줄 조사는 없음. 유형은 학생 등록 때 고르고 목록에서 바꾼다 */
 var GB_IN_TIME = '09:00';
+var GB_OUT_ALWAYS = '베스티안';   /* 이 사유의 외출은 설정과 무관하게 항상 공부시간에서 제외 */
 var GB_PATTERNS = [ { key:'12345', label:'월화수목금', days:[1,2,3,4,5] }, { key:'124', label:'월화목', days:[1,2,4] }, { key:'135', label:'월수금', days:[1,3,5] } ];
 function gbPatternKey(slots){ return Object.keys(slots || {}).filter(function(d){ return (slots[d] || []).length; }).sort().join(''); }
 function gbPatternSlots(key){ var p = GB_PATTERNS.find(function(x){ return x.key === key; }), slots = {}; if (p) p.days.forEach(function(d){ slots[String(d)] = [[GB_IN_TIME, GB_IN_TIME]]; }); return slots; }
@@ -343,13 +344,14 @@ function judgeDay(sid, date, row){
   var open = outs.some(function(o){ return o.out && !o.back; });
   if (ci != null) {
     var end = co != null ? co : (date === _cr.today ? hm2min(nowHM()) : ci);
-    var om = 0; outs.forEach(function(o){ if (o.out) om += Math.max(0, (o.back ? hm2min(o.back) : (date === _cr.today ? hm2min(nowHM()) : hm2min(o.out))) - hm2min(o.out)); });
+    /* [v0.11-gb] 외출 사유 '베스티안'(학원 수업)은 외출 차감 설정과 무관하게 항상 공부시간에서 뺀다(사용자 결정 12/29). 다른 사유는 설정을 따른다 */
+    var om = 0, omDed = 0; outs.forEach(function(o){ if (!o.out) return; var d = Math.max(0, (o.back ? hm2min(o.back) : (date === _cr.today ? hm2min(nowHM()) : hm2min(o.out))) - hm2min(o.out)); om += d; if (st.out_counts || o.reason === GB_OUT_ALWAYS) omDed += d; });
     r.outMin = om;
     var lunchMin = Math.max(0, Math.min(end, CR_LUNCH[1]) - Math.max(ci, CR_LUNCH[0]));
-    if (lunchMin && st.out_counts) outs.forEach(function(o){ if (!o.out) return; var ob = hm2min(o.out), oe = o.back ? hm2min(o.back) : (date === _cr.today ? hm2min(nowHM()) : ob);
+    if (lunchMin) outs.forEach(function(o){ if (!o.out || !(st.out_counts || o.reason === GB_OUT_ALWAYS)) return; var ob = hm2min(o.out), oe = o.back ? hm2min(o.back) : (date === _cr.today ? hm2min(nowHM()) : ob);
       lunchMin -= Math.max(0, Math.min(oe, end, CR_LUNCH[1]) - Math.max(ob, ci, CR_LUNCH[0])); });
     r.lunchMin = Math.max(0, lunchMin);
-    r.real = Math.max(0, end - ci - (st.out_counts ? om : 0) - r.lunchMin);
+    r.real = Math.max(0, end - ci - omDed - r.lunchMin);
   }
   if (row && row.excuse) { r.status = 'exc'; r.countPlan = 0; return r; }
   if (!plan) { r.status = ci != null ? (co != null ? 'free' : (open ? 'out' : 'in')) : 'none'; return r; }
