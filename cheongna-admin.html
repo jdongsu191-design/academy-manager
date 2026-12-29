@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 청라관 출결 관리 [v0.9]</title>
+<title>BMAPS · 청라관 출결 관리 [v0.10]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <script src="assets/cr-survey-rules.js?v=8"></script>
@@ -167,7 +167,7 @@
 <body>
 <div class="app">
   <div class="topbar">
-    <span class="t">🏢 BMAPS · 청라관 출결 관리</span><span class="v">v0.9</span>
+    <span class="t">🏢 BMAPS · 청라관 출결 관리</span><span class="v">v0.10</span>
     <span class="sp"></span>
     <button onclick="window.open('/cheongna.html', '_blank')" title="패드용 키오스크 화면을 새 창으로 엽니다">📱 키오스크 열기</button>
   </div>
@@ -182,6 +182,7 @@
           <button class="tab" data-t="sched" onclick="crTab('sched')">🗓 스케줄</button>
           <button class="tab" data-t="members" onclick="crTab('members')">👥 학생 등록</button>
           <button class="tab" data-t="survey" onclick="crTab('survey')">📋 스케줄 조사</button>
+          <button class="tab" data-t="survey-math" onclick="crTab('survey-math')">📋 스케줄 조사(수학집중)</button>
           <button class="tab" data-t="settings" onclick="crTab('settings')">⚙ 설정</button>
         </div>
 
@@ -236,7 +237,7 @@
             <button class="btn" onclick="crSurveyCopyAllMsg()">📋 보이는 학생 멘트 모두 복사</button>
             <button class="btn" onclick="crSurveyCopyAll()">🔗 이름·링크만 모두 복사</button>
           </div>
-          <div class="muted" style="margin-bottom:8px">학생에게 링크를 보내면 폰에서 월~금 등원·타학원·하원을 적어 제출합니다(1회). 점심은 12:00~13:00 고정으로 공부 구간에서 빠집니다. 제출 내용을 열어 [반영]하면 점심·타학원을 뺀 공부 구간이 스케줄 새 적용본으로 저장됩니다. 학생이 고치려면 [다시 열기] 뒤 같은 링크에서 재제출합니다.</div>
+          <div class="muted" style="margin-bottom:8px" id="sv-help"></div>
           <div id="sv-wrap" class="muted">불러오는 중...</div>
         </div>
 
@@ -278,7 +279,7 @@
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-window.CHEONGNA_VERSION = 'v0.9';   /* 관리 전용. 키오스크는 cheongna.html(별도 파일) */
+window.CHEONGNA_VERSION = 'v0.10';   /* 관리 전용. 키오스크는 cheongna.html(별도 파일) */
 var CR_BRANCH_ID = '79a12fae-74a0-45ae-854d-103caff9c0cc';   /* branches.청라관 — 학생 등록 목록 기본 범위 */
 var DAY_KO = ['일','월','화','수','목','금','토'];
 var CR_LUNCH = [12 * 60, 13 * 60];   /* 고정 점심 — 실제 공부시간에서 자동 제외(스케줄 규칙 CRS 와 같은 값) */
@@ -287,7 +288,7 @@ var CR_LUNCH = [12 * 60, 13 * 60];   /* 고정 점심 — 실제 공부시간에
    [STATE]
 ============================================================ */
 var CR_MAX_SLOTS = 4;   /* 하루 최대 공부 구간 수(조사 반영: 등원~점심, 점심~타학원, 타학원~하원 …) */
-var _cr = { user:null, members:[], memberMap:{}, schedules:[], att:[], surveys:{}, settings:{ late_grace_min:10, early_leave_min:10, out_counts:true },
+var _cr = { user:null, members:[], memberMap:{}, schedules:[], att:[], surveys:{}, surveysAll:{ regular:{}, math:{} }, settings:{ late_grace_min:10, early_leave_min:10, out_counts:true },
             weekStart:null, today:null, tab:'today' };
 
 /* ============================================================
@@ -382,7 +383,8 @@ async function crLoadBase(){
   var st = await db.from('cr_settings').select('key,value');
   if (!st.error) (st.data || []).forEach(function(r){ _cr.settings[r.key] = r.value; });
   var sv = await db.from('cr_survey_responses').select('*');
-  _cr.surveys = {}; if (!sv.error) (sv.data || []).forEach(function(r){ _cr.surveys[r.student_id] = r; });
+  _cr.surveysAll = { regular:{}, math:{} }; if (!sv.error) (sv.data || []).forEach(function(r){ var k = r.kind === 'math' ? 'math' : 'regular'; _cr.surveysAll[k][r.student_id] = r; });
+  _cr.surveys = _cr.surveysAll[_svKind];   /* [v0.10] 조사 함수들은 지금 보고 있는 종류의 표만 본다 */
 }
 function activeMembers(on){ return _cr.members.filter(function(x){ return !x.left_on || x.left_on >= on; }); }
 async function crLoadAtt(from, to){
@@ -428,12 +430,13 @@ async function crShowAdmin(){
 function crTab(t){
   _cr.tab = t;
   document.querySelectorAll('.tab').forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-t') === t); });
-  document.querySelectorAll('.pane').forEach(function(p){ p.classList.toggle('active', p.id === 'pane-' + t); });
+  var paneId = t === 'survey-math' ? 'pane-survey' : 'pane-' + t;   /* [v0.10] 수학집중 조사는 같은 판을 종류만 바꿔 쓴다 */
+  document.querySelectorAll('.pane').forEach(function(p){ p.classList.toggle('active', p.id === paneId); });
   if (t === 'today') crLoadToday();
   if (t === 'week') crLoadWeek();
   if (t === 'sched') crSchedInit();
   if (t === 'members') crRenderMembers();
-  if (t === 'survey') crSurveyRender();
+  if (t === 'survey' || t === 'survey-math') { crSurveyKind(t === 'survey-math' ? 'math' : 'regular'); crSurveyRender(); }
   if (t === 'settings') crSettingsRender();
 }
 
@@ -862,7 +865,12 @@ async function crMemberRemove(sid){
 /* ============================================================
    [SURVEY] 스케줄 조사 — 학생별 링크(schedule.html?k=토큰) → cr_survey_responses → [반영] 으로 cr_schedules 새 적용본
 ============================================================ */
-function crSurveyUrl(tok){ return location.origin + location.pathname.replace(/[^/]*$/, '') + 'schedule.html?k=' + tok; }
+/* [v0.10] 조사 종류: regular(기본 방학 스케줄) / math(수학집중 1to5). 같은 링크(토큰)에 &t=math 만 붙고, 응답은 cr_survey_responses.kind 로 나뉜다(사용자 요청 12/29) */
+var _svKind = 'regular';
+var SV_KIND = { regular:{ label:'스케줄 조사', help:'학생에게 링크를 보내면 폰에서 월~금 등원·타학원·하원을 적어 제출합니다(1회). 점심은 12:00~13:00 고정으로 공부 구간에서 빠집니다. 제출 내용을 열어 [반영]하면 점심·타학원을 뺀 공부 구간이 스케줄 새 적용본으로 저장됩니다. 학생이 고치려면 [다시 열기] 뒤 같은 링크에서 재제출합니다.' },
+                math:{ label:'스케줄 조사(수학집중)', help:'수학집중(1to5) 프로그램용 조사입니다. 링크는 기본 조사와 같은 토큰에 &t=math 가 붙어 따로 발급할 필요가 없고, 응답은 기본 조사와 별도로 쌓입니다. 학생 페이지에는 필수 프로그램·오후 1~5시(어려우면 오전 9시~오후 1시 또는 오후 5시 이후) 안내가 뜹니다. [반영]하면 기본 조사와 같은 방식으로 스케줄 적용본이 됩니다.' } };
+function crSurveyKind(k){ _svKind = k; _cr.surveys = (_cr.surveysAll || { regular:{}, math:{} })[k]; var h = document.getElementById('sv-help'); if (h) h.textContent = SV_KIND[k].help; }
+function crSurveyUrl(tok){ return location.origin + location.pathname.replace(/[^/]*$/, '') + 'schedule.html?k=' + tok + (_svKind === 'math' ? '&t=math' : ''); }
 function crSurveyNewToken(){ var a = new Uint8Array(12); crypto.getRandomValues(a); return Array.from(a).map(function(x){ return x.toString(16).padStart(2, '0'); }).join(''); }
 function crSurveyStatus(sid){ var r = _cr.surveys[sid]; return r ? r.status : 'none'; }
 function crSurveyTag(st){ return { none:'<span class="tag sv-none">미제출</span>', submitted:'<span class="tag sv-sub">제출</span>', applied:'<span class="tag sv-app">반영됨</span>', reopened:'<span class="tag sv-re">다시 열림</span>' }[st] || st; }
@@ -871,7 +879,7 @@ function crSurveyWhen(ts){ if (!ts) return ''; var d = new Date(ts); return (d.g
 function crSurveySlots(a){ return CRS.slots(a).slice(0, CR_MAX_SLOTS); }
 function crSurveyAcadText(x){ return CRS.acadText(x, esc); }
 function crSurveyDayText(sid, dow){
-  var r = _cr.surveys[sid]; if (!r || !r.answers) return '';
+  var all = _cr.surveysAll || { regular:{}, math:{} }, r = all.regular[sid] || all.math[sid]; if (!r || !r.answers) return '';
   var a = r.answers[String(dow)]; if (!a) return '';
   if (a.off) return '안 오는 요일';
   var parts = ['등원 ' + esc(a['in']) + ' · 하원 ' + esc(a.out) + (a.out_auto ? '(타학원)' : '')];
@@ -924,6 +932,12 @@ function crCopyText(txt, okMsg){
 }
 /* [12/23 사용자 문구] 학부모·학생 전달용 안내 멘트 + 링크. 📋 복사 = 이 멘트, 🔗 = 링크만 */
 function crSurveyMsg(name, url){
+  if (_svKind === 'math') return '수학집중(1to5) 프로그램에 참여하는 ' + name + ' 학생은 아래 링크로 접속하여 프로그램 스케쥴을 입력해주시기 바랍니다.\n\n'
+    + '[수학집중 스케쥴 조사 링크]\n' + url + '\n\n'
+    + ' - 수학집중(1to5)은 필수 프로그램이며, 가급적 오후 1시부터 5시까지 공부합니다.\n'
+    + ' - 오후 1시부터가 어려운 경우 오전 9시~오후 1시 또는 오후 5시 이후도 가능합니다.\n'
+    + ' - 스케쥴이 접수 된 후 수정을 원할 경우 담당선생님 및 데스크에 이야기 해야 합니다.\n'
+    + ' - 접수된 스케쥴을 바탕으로 출결을 체크합니다.';
   return '멘토링을 접수한 ' + name + ' 학생은 아래 링크로 접속하여 방학 고정 스케쥴을 입력해주시기 바랍니다. 멘토링은 방학 동안 오전 9시부터 공부하는 프로그램입니다. 멘티 학생 여러분들은 이번 겨울방학을 알차게 보낼 수 있길 바랍니다.\n\n'
     + '[스케쥴 조사 링크]\n' + url + '\n\n'
     + ' - 멘토링 시작 시간은 오전 9시입니다. 멘토링 접수 학생들은 가능한 스케쥴 조사에서 등원을 오전 9시로 기입하여 등원할 수 있도록 해주시기 바랍니다.\n'
@@ -955,7 +969,7 @@ function crSurveyView(sid){
   }).join('');
   var el = document.createElement('div'); el.className = 'modal'; el.id = 'cr-modal';
   var cur = schedFor(sid, _cr.today);
-  el.innerHTML = '<div class="mbox" style="max-width:720px"><div class="mhead"><b>📋 ' + esc(m.student.name) + ' · 스케줄 조사</b><button class="btn sm" onclick="document.getElementById(\'cr-modal\').remove()">✕</button></div><div class="mbody">'
+  el.innerHTML = '<div class="mbox" style="max-width:720px"><div class="mhead"><b>📋 ' + esc(m.student.name) + ' · ' + SV_KIND[_svKind].label + '</b><button class="btn sm" onclick="document.getElementById(\'cr-modal\').remove()">✕</button></div><div class="mbody">'
     + '<div class="muted" style="margin-bottom:6px">' + crSurveyTag(r.status) + ' · 제출 ' + crSurveyWhen(r.submitted_at) + (r.applied_at ? ' · 반영 ' + crSurveyWhen(r.applied_at) : '') + (cur ? ' · 현재 스케줄 주 ' + min2hm(cur.weekly_minutes) + ' (' + md(cur.effective_from) + '~)' : ' · 현재 스케줄 없음') + '</div>'
     + '<table class="svt"><thead><tr><th style="width:36px">요일</th><th>학생이 적은 내용</th><th>→ 공부 구간(반영될 계획)</th></tr></thead><tbody>' + rows + '</tbody></table>'
     + '<div class="muted">주 계획 합계 <b style="color:#0f766e">' + min2hm(total) + '</b>. 점심(12:00~13:00 고정)·타학원 시간은 구간 사이로 남아 외출로 세지 않습니다. 반영 뒤 🗓 스케줄 탭에서 손볼 수 있습니다.</div>'
