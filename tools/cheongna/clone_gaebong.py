@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
 """청라관 출결(cheongna*.html, schedule.html) → 개봉관 출결(gaebong*.html, schedule-gaebong.html) 복제기 (2026-12-28)
 
-데이터는 분원별로 완전 분리(표 접두어 cr_ → gb_). 공통 기능 수정은 청라관 파일에 먼저 넣고
-사용자 확인 뒤 이 스크립트로 다시 찍어 낸다(개봉관 전용 수정이 생기면 그때부터는 손으로 맞춘다).
-사용: python -X utf8 tools/cheongna/clone_gaebong.py   (저장소 루트에서)
+데이터는 분원별로 완전 분리(표 접두어 cr_ → gb_).
+⚠ 은퇴(2026-12-29): gaebong-admin.html v0.9-gb · gaebong.html v1.1-gb 부터 개봉관 전용 수정(등원 체크만·유형 3종 스케줄·
+   외출/하원 버튼 숨김)이 들어가 더 이상 이 스크립트로 덮어쓰면 안 된다. 공통 수정은 사용자에게 두 쪽 적용 여부를 확인한 뒤
+   cheongna*.html 과 gaebong*.html 에 각각 손으로 반영한다. 마지막 실행: 2026-12-29(v0.8 공통 3건 반영 직후).
+사용(기록용): python -X utf8 tools/cheongna/clone_gaebong.py   (저장소 루트에서)
 """
 import re, sys, os
+if '--force' not in sys.argv: sys.exit('이 복제기는 2026-12-29 에 은퇴했습니다(개봉관 전용 수정이 들어감). 정말 덮어쓰려면 --force')
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 
 GB_BRANCH_IDS = "['95f6de68-7cc2-4dd6-b47b-d4126e3da473', '9a5d7926-9af2-4bf3-8bae-0a7b6c679c7d']"   # branches.개봉 고등 · 개봉 중등
