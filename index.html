@@ -4678,10 +4678,20 @@
       <button onclick="closeModal('wdManage')" style="background:rgba(255,255,255,0.15);border:none;color:#fff;width:28px;height:28px;border-radius:8px;cursor:pointer;font-size:16px">×</button>
     </div>
     <div style="padding:18px 20px;overflow-y:auto;display:flex;flex-direction:column;gap:14px">
-      <div style="font-size:12px;color:#6b7280;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px 12px">다른 선생님의 담당 학생을 이 프로그램에서 함께 관리(입력·수정)하도록 위임합니다. 원래 담당 선생님도 계속 볼 수 있습니다.</div>
+      <div style="font-size:12px;color:#6b7280;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px 12px">다른 선생님의 담당 학생을 이 프로그램에서 함께 관리(입력·수정)하도록 위임합니다. 포텐셜은 분원 전체 위임도 됩니다. 원래 담당 선생님도 계속 볼 수 있습니다.</div>
       <div style="border:1.5px solid var(--border);border-radius:10px;padding:14px;background:#f9fafb">
         <div style="font-size:12px;font-weight:700;color:var(--text-sub);margin-bottom:10px">위임 등록</div>
-        <div style="margin-bottom:8px">
+        <!-- [12/29 분원 위임] 포텐셜만: 학생 개별 / 분원 전체 전환 -->
+        <div id="wd-target-wrap" style="display:none;margin-bottom:10px;gap:6px">
+          <label style="font-size:12px;font-weight:700;cursor:pointer;padding:5px 10px;border:1.5px solid var(--border);border-radius:8px;background:#fff"><input type="radio" name="wd-target" value="student" checked onchange="wdTargetChange()"> 학생 개별</label>
+          <label style="font-size:12px;font-weight:700;cursor:pointer;padding:5px 10px;border:1.5px solid var(--border);border-radius:8px;background:#fff"><input type="radio" name="wd-target" value="branch" onchange="wdTargetChange()"> 분원 전체</label>
+        </div>
+        <div id="wd-branch-wrap" style="display:none;margin-bottom:8px">
+          <div style="font-size:11px;color:var(--text-sub);font-weight:600;margin-bottom:4px">위임할 분원</div>
+          <select id="wd-branch-select" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;outline:none"><option value="">분원 선택...</option></select>
+          <div style="font-size:11px;color:#6b7280;margin-top:4px">그 분원의 재원 학생 전체(담당 무관)가 위임 선생님의 포텐셜 명단에 들어옵니다.</div>
+        </div>
+        <div id="wd-student-wrap" style="margin-bottom:8px">
           <div style="font-size:11px;color:var(--text-sub);font-weight:600;margin-bottom:4px">학생 검색</div>
           <input type="text" id="wd-student-search" oninput="wdSearchStudents()" placeholder="학생 이름 입력..." autocomplete="off" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;outline:none;box-sizing:border-box">
           <div id="wd-student-results" style="margin-top:4px;max-height:150px;overflow-y:auto"></div>
@@ -10169,9 +10179,24 @@ async function wdOpenManage(program){
   var ss = document.getElementById('wd-student-search'); if (ss) ss.value = '';
   var sr = document.getElementById('wd-student-results'); if (sr) sr.innerHTML = '';
   var sel = document.getElementById('wd-selected-student'); if (sel) sel.style.display = 'none';
+  /* [12/29 분원 위임] 포텐셜만 학생/분원 전환을 보여 주고, 열 때는 학생 개별로 되돌린다 */
+  var tw = document.getElementById('wd-target-wrap'); if (tw) tw.style.display = (program === 'potential') ? 'flex' : 'none';
+  var rs = document.querySelector('input[name="wd-target"][value="student"]'); if (rs) rs.checked = true;
+  wdTargetChange();
+  if (program === 'potential') {
+    var bs = document.getElementById('wd-branch-select');
+    if (bs) { var brs = (typeof _allBranches !== 'undefined' && _allBranches) ? _allBranches : []; bs.innerHTML = '<option value="">분원 선택...</option>' + brs.map(function(b){ return '<option value="' + b.id + '">' + _esc(b.name) + '</option>'; }).join(''); }
+  }
   await wdLoadTeacherOptions();
   await wdRenderList();
   if (typeof openModal === 'function') openModal('wdManage');
+}
+function wdTargetMode(){ var r = document.querySelector('input[name="wd-target"]:checked'); return (_wdProgram === 'potential' && r && r.value === 'branch') ? 'branch' : 'student'; }
+function wdTargetChange(){
+  var br = wdTargetMode() === 'branch';
+  var sw = document.getElementById('wd-student-wrap'); if (sw) sw.style.display = br ? 'none' : '';
+  var bw = document.getElementById('wd-branch-wrap'); if (bw) bw.style.display = br ? '' : 'none';
+  var sel = document.getElementById('wd-selected-student'); if (sel && br) sel.style.display = 'none';
 }
 async function wdLoadTeacherOptions(){
   var sel = document.getElementById('wd-teacher-select');
@@ -10215,8 +10240,22 @@ function wdPickStudent(id, name, teacherId){
 }
 async function wdSaveDelegation(){
   if (!_wdIsAdmin()) { alert('관리자만 가능합니다.'); return; }
-  if (!_wdSelectedStudent) { alert('학생을 검색해 선택하세요.'); return; }
   var tid = (document.getElementById('wd-teacher-select') || {}).value || '';
+  if (wdTargetMode() === 'branch') {   /* [12/29 분원 위임] 포텐셜: 분원 전체 행 */
+    var bid = (document.getElementById('wd-branch-select') || {}).value || '';
+    if (!bid) { alert('위임할 분원을 선택하세요.'); return; }
+    if (!tid) { alert('위임받을 선생님을 선택하세요.'); return; }
+    try {
+      /* 부분 유일 인덱스(where branch_id is not null)는 PostgREST on_conflict 가 못 쓰므로 insert 후 중복(23505)만 안내 */
+      var rb = await db.from('weekend_delegations').insert({ branch_id: bid, program: _wdProgram, delegate_teacher_id: tid });
+      if (rb.error) { alert(rb.error.code === '23505' ? '이미 등록된 분원 위임입니다.' : '등록 실패: ' + rb.error.message); return; }
+      var bsel = document.getElementById('wd-branch-select'); if (bsel) bsel.value = '';
+      var ts0 = document.getElementById('wd-teacher-select'); if (ts0) ts0.value = '';
+      await wdRenderList();
+    } catch(e) { alert('오류: ' + (e.message || e)); }
+    return;
+  }
+  if (!_wdSelectedStudent) { alert('학생을 검색해 선택하세요.'); return; }
   if (!tid) { alert('위임받을 선생님을 선택하세요.'); return; }
   if (tid === _wdSelectedStudent.teacher_id) { alert('이미 담당 선생님입니다. 다른 선생님을 선택하세요.'); return; }
   try {
@@ -10235,14 +10274,17 @@ async function wdRenderList(){
   var r = await db.from('weekend_delegations').select('*').eq('program', _wdProgram);
   var rows = r.data || [];
   if (!rows.length) { wrap.innerHTML = '<div style="text-align:center;padding:18px;color:#9ca3af;font-size:13px">등록된 위임이 없습니다.</div>'; return; }
-  var sids = [...new Set(rows.map(function(x){ return x.student_id; }))];
+  var sids = [...new Set(rows.map(function(x){ return x.student_id; }).filter(Boolean))];
   var tids = [...new Set(rows.map(function(x){ return x.delegate_teacher_id; }))];
   var smap = {}, tmap = {};
-  var sr = await db.from('users').select('id,name').in('id', sids); (sr.data || []).forEach(function(x){ smap[x.id] = x.name; });
+  if (sids.length) { var sr = await db.from('users').select('id,name').in('id', sids); (sr.data || []).forEach(function(x){ smap[x.id] = x.name; }); }
+  var _wdBr = (typeof _allBranches !== 'undefined' && _allBranches) ? _allBranches : [];
+  rows.sort(function(a, b){ return (b.branch_id ? 1 : 0) - (a.branch_id ? 1 : 0); });   /* [12/29] 분원 전체 행을 위로 */
   var tr = await db.from('users').select('id,name').in('id', tids); (tr.data || []).forEach(function(x){ tmap[x.id] = x.name; });
   var html = '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f8fafc;color:#6b7280"><th style="padding:7px 8px;text-align:left;border-bottom:1px solid #e5e7eb">학생</th><th style="padding:7px 8px;text-align:left;border-bottom:1px solid #e5e7eb">위임받은 선생님</th><th style="padding:7px 8px;text-align:center;border-bottom:1px solid #e5e7eb">해제</th></tr></thead><tbody>';
   rows.forEach(function(x){
-    html += '<tr style="border-bottom:1px solid #f1f5f9"><td style="padding:7px 8px;font-weight:600">' + _esc(smap[x.student_id] || '?') + '</td><td style="padding:7px 8px">' + _esc(tmap[x.delegate_teacher_id] || '?') + '</td><td style="padding:7px 8px;text-align:center"><button onclick="wdDeleteDelegation(\'' + x.id + '\')" style="font-size:11px;padding:3px 8px;border:1px solid #fca5a5;border-radius:6px;background:#fff;color:#dc2626;cursor:pointer">해제</button></td></tr>';
+    var _wdWho = x.branch_id ? ('🏢 ' + _esc((_wdBr.find(function(b){ return b.id === x.branch_id; }) || {}).name || '?') + ' <span style="font-size:11px;color:#7c3aed;font-weight:700">(분원 전체)</span>') : _esc(smap[x.student_id] || '?');
+    html += '<tr style="border-bottom:1px solid #f1f5f9"><td style="padding:7px 8px;font-weight:600">' + _wdWho + '</td><td style="padding:7px 8px">' + _esc(tmap[x.delegate_teacher_id] || '?') + '</td><td style="padding:7px 8px;text-align:center"><button onclick="wdDeleteDelegation(\'' + x.id + '\')" style="font-size:11px;padding:3px 8px;border:1px solid #fca5a5;border-radius:6px;background:#fff;color:#dc2626;cursor:pointer">해제</button></td></tr>';
   });
   html += '</tbody></table>';
   wrap.innerHTML = html;
@@ -10253,16 +10295,20 @@ async function wdDeleteDelegation(id){
   try { var r = await db.from('weekend_delegations').delete().eq('id', id); if (r.error) { alert('해제 실패: ' + r.error.message); return; } await wdRenderList(); } catch(e) { alert('오류: ' + (e.message || e)); }
 }
 async function wdGetDelegatedStudentIds(program, teacherIds){
-  var out = { studentIds: [], map: {} };
+  var out = { studentIds: [], map: {}, branchIds: [] };   /* [12/29] branchIds = 분원 전체 위임(포텐셜만 쓴다) */
   try {
     var ids = (teacherIds || []).filter(Boolean);
     if (!ids.length) return out;
     var r = await db.from('weekend_delegations')
-      .select('student_id,delegate_teacher_id').eq('program', program).in('delegate_teacher_id', ids);
+      .select('student_id,branch_id,delegate_teacher_id').eq('program', program).in('delegate_teacher_id', ids);
     if (r.error) { console.error('[wdGetDelegated]', r.error); return out; }
-    var set = {};
-    (r.data || []).forEach(function(row){ set[row.student_id] = true; (out.map[row.student_id] = out.map[row.student_id] || []).push(row.delegate_teacher_id); });
+    var set = {}, bset = {};
+    (r.data || []).forEach(function(row){
+      if (row.branch_id) { bset[row.branch_id] = true; return; }
+      if (!row.student_id) return;
+      set[row.student_id] = true; (out.map[row.student_id] = out.map[row.student_id] || []).push(row.delegate_teacher_id); });
     out.studentIds = Object.keys(set);
+    out.branchIds = Object.keys(bset);
     return out;
   } catch(e) { console.error('[wdGetDelegated]', e); return out; }
 }   // { program: { 'YYYY-MM-DD': row } }
@@ -11728,20 +11774,26 @@ async function ptLoadData() {
     (histSnap || []).forEach(h => { if (!histMap[h.student_id]) histMap[h.student_id] = h; });
 
     // users 조회
-    var _ptSel = 'id,name,school,grade,teacher_id,potential_yn,potential_level,potential_attend_time,potential_alt_yn,potential_alt_weekday,potential_alt_time';
+    var _ptSel = 'id,name,school,grade,teacher_id,branch_id,potential_yn,potential_level,potential_attend_time,potential_alt_yn,potential_alt_weekday,potential_alt_time';
     var q = db.from('users').select(_ptSel)
       .eq('role','student').eq('status','active').lte('enrolled_at', date);
     q = selectedIds.length === 1 ? q.eq('teacher_id', selectedIds[0]) : q.in('teacher_id', selectedIds);
     var _ptDeleg = await wdGetDelegatedStudentIds('potential', selectedIds);
-    var [ptAllRes, ptDelegRes] = await Promise.all([
+    var [ptAllRes, ptDelegRes, ptBrDelegRes] = await Promise.all([
       q.order('name'),
       _ptDeleg.studentIds.length
         ? db.from('users').select(_ptSel).eq('role','student').eq('status','active').lte('enrolled_at', date).in('id', _ptDeleg.studentIds)
+        : Promise.resolve({ data: [] }),
+      /* [12/29 분원 위임] 위임받은 분원의 재원 학생 전체(담당 무관) */
+      (_ptDeleg.branchIds && _ptDeleg.branchIds.length)
+        ? db.from('users').select(_ptSel).eq('role','student').eq('status','active').lte('enrolled_at', date).in('branch_id', _ptDeleg.branchIds).order('name')
         : Promise.resolve({ data: [] })
     ]);
     var allStudents = (ptAllRes.data || []).slice();
     var _ptSeen = new Set(allStudents.map(function(x){ return x.id; }));
     (ptDelegRes.data || []).forEach(function(ds){ if (!_ptSeen.has(ds.id)) { allStudents.push(ds); _ptSeen.add(ds.id); } });
+    (ptBrDelegRes.data || []).forEach(function(ds){ if (!_ptSeen.has(ds.id)) { allStudents.push(ds); _ptSeen.add(ds.id); } });
+    var _ptBrSet = new Set(_ptDeleg.branchIds || []);
 
     /* [늦은 입학 예외] 회차 이후에 입학했더라도 그 회차에 이미 기록이 있으면 명단에 유지한다.
        (예: 7/15 입학 학생이 7/11 1회차를 응시한 경우 — enrolled_at 필터에 걸려 사라지던 문제)
@@ -11762,7 +11814,7 @@ async function ptLoadData() {
           return db.from('users').select(_ptSel).eq('role','student').eq('status','active').in('id', chunk);
         }, _ptMissIds);
         (_ptExtra || []).forEach(function(s){
-          var mine = (selectedIds.indexOf(s.teacher_id) !== -1) || (_ptDeleg.studentIds.indexOf(s.id) !== -1);
+          var mine = (selectedIds.indexOf(s.teacher_id) !== -1) || (_ptDeleg.studentIds.indexOf(s.id) !== -1) || _ptBrSet.has(s.branch_id);
           if (mine && !_ptSeen.has(s.id)) { allStudents.push(s); _ptSeen.add(s.id); _ptForce.add(s.id); }
         });
       }
