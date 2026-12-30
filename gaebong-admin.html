@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 개봉관 출결 관리 [v0.14-gb]</title>
+<title>BMAPS · 개봉관 출결 관리 [v0.15-gb]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <script src="assets/cr-survey-rules.js?v=8"></script>
@@ -167,7 +167,7 @@
 <body>
 <div class="app">
   <div class="topbar">
-    <span class="t">🏢 BMAPS · 개봉관 출결 관리</span><span class="v">v0.14-gb</span>
+    <span class="t">🏢 BMAPS · 개봉관 출결 관리</span><span class="v">v0.15-gb</span>
     <span class="sp"></span>
     <button onclick="window.open('/gaebong.html', '_blank')" title="패드용 키오스크 화면을 새 창으로 엽니다">📱 키오스크 열기</button>
   </div>
@@ -278,7 +278,7 @@
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-window.GAEBONG_VERSION = 'v0.14-gb';   /* 관리 전용. 키오스크는 gaebong.html(별도 파일). ⚠ 처음엔 tools/cheongna/clone_gaebong.py 가 cheongna-admin.html 에서 찍어 낸 복제본이었으나 v0.9-gb 부터 개봉관 전용(등원 체크만·유형 3종 스케줄)으로 갈라짐 — 공통 수정은 두 파일에 각각 반영 */
+window.GAEBONG_VERSION = 'v0.15-gb';   /* 관리 전용. 키오스크는 gaebong.html(별도 파일). ⚠ 처음엔 tools/cheongna/clone_gaebong.py 가 cheongna-admin.html 에서 찍어 낸 복제본이었으나 v0.9-gb 부터 개봉관 전용(등원 체크만·유형 3종 스케줄)으로 갈라짐 — 공통 수정은 두 파일에 각각 반영 */
 var GB_BRANCH_IDS = ['95f6de68-7cc2-4dd6-b47b-d4126e3da473', '9a5d7926-9af2-4bf3-8bae-0a7b6c679c7d'];   /* branches.개봉 고등·개봉 중등 — 학생 등록 목록 기본 범위 + 데스크 접근 판정 */
 var DAY_KO = ['일','월','화','수','목','금','토'];
 var CR_LUNCH = [12 * 60, 13 * 60];
@@ -484,8 +484,7 @@ async function crLiveRender(){
       return '<div class="live-item' + (prev[key] ? '' : ' live-new') + '" onclick="crLiveGo(\'' + x.student_id + '\')"><span class="live-time">' + hhmm + '</span><span class="live-name">' + esc(x.student && x.student.name || '학생') + '</span><span class="live-tag" style="color:' + t.color + ';background:' + t.bg + '">' + t.label + (sub ? ' · ' + esc(sub) : '') + '</span><span class="live-ago">' + _crLiveAgo(x.last_action_at) + '</span></div>';
     }).join('');
     body.scrollTop = top;
-    /* 새 동작이 들어왔으면 오늘 표도 함께 갱신 (키오스크가 다른 기기일 때) */
-    if (_crLive.keys.length && keys[0] !== _crLive.keys[0] && _cr.tab === 'today') { crLoadToday(); }
+    crLiveSync();   /* [v0.15-gb] 목록이 바뀌면 오늘 표도 갱신 — 예전엔 '맨 위 키가 바뀌고 이전 목록이 비어 있지 않을 때'만이라 그날 첫 입력은 표에 안 올라왔음 */
     _crLive.keys = keys;
   } catch(e) { console.warn('[crLive]', e); }
   finally { _crLive.busy = false; if (_crLive.pending) { _crLive.pending = false; crLiveRender(); } }
@@ -498,11 +497,21 @@ function crLiveGo(sid){
     if (tr) { tr.scrollIntoView({ behavior:'smooth', block:'center' }); tr.classList.remove('row-hl'); void tr.offsetWidth; tr.classList.add('row-hl'); }
   }, _cr.tab === 'today' ? 50 : 500);
 }
+/* [v0.15-gb] 키오스크 입력(realtime)·실시간 목록 변화 → 보고 있는 표(오늘 / 오늘이 든 주간표)를 0.3초 뒤 한 번 다시 불러온다. 메뉴를 갔다 와야 반영되던 문제 */
+var _crSyncT = null;
+function crLiveSync(){
+  clearTimeout(_crSyncT);
+  _crSyncT = setTimeout(function(){
+    var t = bizToday();
+    if (_cr.tab === 'today') crLoadToday();
+    else if (_cr.tab === 'week' && _cr.weekStart && _cr.weekStart <= t && t <= addDays(_cr.weekStart, 6)) crLoadWeek();
+  }, 300);
+}
 function crLiveStart(){
   if (_crLive.started) return; _crLive.started = true;
   crLiveRender();
   setInterval(crLiveRender, 15 * 1000);
-  try { if (db && db.channel) _crLive.chan = db.channel('gb-live').on('postgres_changes', { event:'*', schema:'public', table:'gb_attendance' }, function(){ crLiveRender(); }).subscribe(); }
+  try { if (db && db.channel) _crLive.chan = db.channel('gb-live').on('postgres_changes', { event:'*', schema:'public', table:'gb_attendance' }, function(){ crLiveRender(); crLiveSync(); }).subscribe(); }
   catch(e) { console.warn('[crLive] realtime 구독 실패(폴링 대체):', e); }
 }
 
