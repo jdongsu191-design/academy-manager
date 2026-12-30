@@ -36242,15 +36242,24 @@ function krTab(t){
   document.getElementById('kr-ko').style.display = t === 'korean' ? '' : 'none';
   document.getElementById('kr-en').style.display = t === 'english' ? '' : 'none';
 }
-/* 회차 목록: weekend_sessions(program=korean) — 시험지 관리(bety-admin)와 같은 출처 */
+/* 회차 목록: 시험지 카탈로그(ko_admin_catalog — bety-admin 📚 모의고사 관리와 같은 출처)를 과목별 session_date 로 묶는다.
+   12/23 카탈로그 전환 뒤 국어·영어는 weekend_sessions 회차 행을 만들지 않으므로 옛 조회(program=korean)는 늘 비어 있었다 (2026-12-30) */
 async function krLoadSessions(){
   var sel = document.getElementById('kr-date'); if (!sel) return;
   try {
-    var r = await db.from('weekend_sessions').select('session_date,round_no,title,is_closed').eq('program', 'korean');
-    if (r.error) throw r.error;
-    _kr.sessions = (r.data || []).slice().sort(function(a, b){ return String(b.session_date).localeCompare(String(a.session_date)); });
+    var d = await krRpc('ko_admin_catalog', { p_actor_id: krActor() });
+    var by = {};
+    (d.exams || []).forEach(function(e){
+      if ((e.subject || 'korean') !== _kr.subj || !e.session_date) return;
+      var g = by[e.session_date] || (by[e.session_date] = { session_date: e.session_date, titles: [], exams: 0, submits: 0, published: 0 });
+      g.exams++; g.submits += (+e.submit_cnt || 0); if (e.opens_at) g.published++;
+      var t = String(e.title || '').replace(/\s*(국어|영어)(\s.*)?$/, '').trim();
+      if (t && g.titles.indexOf(t) < 0) g.titles.push(t);
+    });
+    _kr.sessions = Object.keys(by).sort().reverse().map(function(k){ var g = by[k]; g.title = g.titles.join(' / '); return g; });
     sel.innerHTML = '<option value="">회차를 선택하세요</option>' + _kr.sessions.map(function(s){
-      return '<option value="' + krEsc(s.session_date) + '">' + krEsc(s.session_date + (s.round_no != null ? ('  ·  ' + s.round_no + '회차') : s.title ? ('  ·  ' + s.title) : '') + (s.is_closed ? '  (휴강)' : '')) + '</option>';
+      return '<option value="' + krEsc(s.session_date) + '">' + krEsc(s.session_date + (s.title ? ('  ·  ' + s.title) : '') + '  ·  시험지 ' + s.exams + '개'
+        + (s.submits ? ('  ·  제출 ' + s.submits + '명') : '') + (s.published ? '' : '  (미발행)')) + '</option>';
     }).join('');
     if (_kr.date) sel.value = _kr.date;
   } catch(e){ console.error('[국어 리포트 회차]', e); document.getElementById('kr-info').textContent = '회차를 불러오지 못했습니다: ' + (e.message || e); }
@@ -36259,7 +36268,7 @@ function krRoundLabel(date, short){
   var s = _kr.sessions.find(function(x){ return x.session_date === date; });
   var d = new Date(date + 'T00:00:00'), mon = isNaN(d) ? '' : (d.getMonth() + 1) + '월';
   if (s && s.round_no != null) return short ? (mon + s.round_no + '회') : (mon + ' ' + s.round_no + '회차');
-  if (s && s.title) return String(s.title);
+  if (s && s.title && !short) return String(s.title);
   return short ? (isNaN(d) ? date : ((d.getMonth() + 1) + '/' + d.getDate())) : date;
 }
 async function krOnDate(){
@@ -36269,7 +36278,7 @@ async function krOnDate(){
   if (!_kr.date){ info.textContent = ''; return; }
   info.textContent = '시험지를 불러오는 중...';
   try {
-    var exams = await krRpc('ko_exam_list', { p_actor_id: krActor(), p_session_date: _kr.date });
+    var exams = await krRpc('ko_exam_list', { p_actor_id: krActor(), p_session_date: _kr.date, p_subject: _kr.subj });
     _kr.exams = (exams || []).filter(function(e){ return e.question_count > 0; });
     var n = _kr.exams.reduce(function(a, e){ return a + (+e.submit_cnt || 0); }, 0);
     info.textContent = _kr.exams.length ? ('시험지 ' + _kr.exams.length + '개 · 제출 ' + n + '명 (' + _kr.exams.map(function(e){ return (e.elective || '공통') + ' ' + (e.submit_cnt || 0) + '명'; }).join(', ') + ')') : '이 날짜에 등록된 국어 시험지가 없습니다.';
