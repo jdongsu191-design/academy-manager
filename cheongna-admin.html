@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 청라관 출결 관리 [v0.14]</title>
+<title>BMAPS · 청라관 출결 관리 [v0.15]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <script src="assets/cr-survey-rules.js?v=8"></script>
@@ -49,6 +49,9 @@
   table.grid td { padding: 6px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
   table.grid tr:nth-child(even) td { background: #f8fafc; }
   .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+  /* [v0.15] 명단 구분 뱃지: 멘토링(cr_members) / 수학집중(cr_math_targets) */
+  .kbadge { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 700; margin-left: 5px; vertical-align: middle; white-space: nowrap; }
+  .kbadge.mentor { background: #ccfbf1; color: #0f766e; } .kbadge.math { background: #fef3c7; color: #b45309; }
   /* 키오스크 실시간 현황 카드 (studycenter 와 같은 모양) */
   .live-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; margin-bottom: 10px; display: flex; flex-direction: column; max-height: 220px; }
   .live-head { padding: 8px 12px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: 800; color: #334155; display: flex; align-items: center; gap: 7px; border-radius: 12px 12px 0 0; }
@@ -167,7 +170,7 @@
 <body>
 <div class="app">
   <div class="topbar">
-    <span class="t">🏢 BMAPS · 청라관 출결 관리</span><span class="v">v0.14</span>
+    <span class="t">🏢 BMAPS · 청라관 출결 관리</span><span class="v">v0.15</span>
     <span class="sp"></span>
     <button onclick="window.open('/cheongna.html', '_blank')" title="패드용 키오스크 화면을 새 창으로 엽니다">📱 키오스크 열기</button>
   </div>
@@ -191,6 +194,7 @@
             <b id="today-title"></b>
             <span class="muted" id="today-stats"></span>
             <span class="sp" style="flex:1"></span>
+            <select id="today-kind" onchange="crRenderToday()" title="명단 구분"><option value="">전체</option><option value="mentor">멘토링</option><option value="math">수학집중</option></select>
             <input type="text" id="today-q" placeholder="이름 검색" oninput="crRenderToday()">
             <button class="btn" onclick="crLoadToday()">↻ 새로고침</button>
           </div>
@@ -205,6 +209,7 @@
             <button class="btn" onclick="crWeekMove(1)">▶</button>
             <button class="btn sm" onclick="crWeekMove(0)">이번 주</button>
             <span class="sp" style="flex:1"></span>
+            <select id="week-kind" onchange="crRenderWeek()" title="명단 구분"><option value="">전체</option><option value="mentor">멘토링</option><option value="math">수학집중</option></select>
             <input type="text" id="week-q" placeholder="이름 검색" oninput="crRenderWeek()">
             <select id="week-sort" onchange="crRenderWeek()"><option value="name">이름순</option><option value="pct">이행률 낮은 순</option></select>
           </div>
@@ -215,6 +220,7 @@
         <div class="pane" id="pane-sched">
           <!-- [v0.9] 학생 목록 + 체크박스 → 아래 구간표를 체크한 학생 전원에게 한 번에 적용(사용자 요청 12/29) -->
           <div class="bar">
+            <select id="sch-kind" onchange="crSchedRender()" title="명단 구분"><option value="">전체</option><option value="mentor">멘토링</option><option value="math">수학집중</option></select>
             <input type="text" id="sch-q" placeholder="이름 검색" oninput="crSchedRender()">
             <span class="muted">적용 시작(월요일)</span><input type="date" id="sch-from" onchange="crSchedFromChange()">
             <span class="muted" id="sch-total"></span>
@@ -280,7 +286,7 @@
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-window.CHEONGNA_VERSION = 'v0.14';   /* 관리 전용. 키오스크는 cheongna.html(별도 파일) */
+window.CHEONGNA_VERSION = 'v0.15';   /* 관리 전용. 키오스크는 cheongna.html(별도 파일) */
 var CR_BRANCH_ID = '79a12fae-74a0-45ae-854d-103caff9c0cc';   /* branches.청라관 — 학생 등록 목록 기본 범위 */
 var DAY_KO = ['일','월','화','수','목','금','토'];
 var CR_LUNCH = [12 * 60, 13 * 60];   /* 고정 점심 — 실제 공부시간에서 자동 제외(스케줄 규칙 CRS 와 같은 값) */
@@ -391,6 +397,20 @@ async function crLoadBase(){
   _cr.mathMap = {}; _cr.mathTargets.forEach(function(x){ _cr.mathMap[x.student_id] = x; });
 }
 function activeMembers(on){ return _cr.members.filter(function(x){ return !x.left_on || x.left_on >= on; }); }
+/* [v0.15] 출결 명단 = 멘토링 재원(cr_members) + 수학집중(cr_math_targets). 오늘 현황·주간표·스케줄 탭이 쓴다(사용자 요청 12/31).
+   같은 학생이 두 명단에 다 있으면 한 줄(kinds 둘 다). 출결·스케줄 표는 학생 단위라 그대로 공유한다 */
+function crRoster(on){
+  var out = [], seen = {};
+  activeMembers(on).forEach(function(m){ seen[m.student_id] = 1; out.push(Object.assign({}, m, { kinds: _cr.mathMap[m.student_id] ? ['mentor','math'] : ['mentor'] })); });
+  (_cr.mathTargets || []).forEach(function(t){ if (seen[t.student_id] || !t.student || t.student.status === 'inactive') return; out.push(Object.assign({}, t, { kinds: ['math'] })); });
+  return out.sort(function(a, b){ return String(a.student.name).localeCompare(String(b.student.name), 'ko'); });
+}
+function crRosterFiltered(on, kindSelId, qSelId){
+  var kind = (document.getElementById(kindSelId) || {}).value || '', q = ((document.getElementById(qSelId) || {}).value || '').trim();
+  return crRoster(on).filter(function(m){ return (!kind || m.kinds.indexOf(kind) !== -1) && (!q || String(m.student.name).indexOf(q) !== -1); });
+}
+function crKindBadge(m){ return (m.kinds || []).map(function(k){ return '<span class="kbadge ' + k + '">' + (k === 'math' ? '수학집중' : '멘토링') + '</span>'; }).join(''); }
+function crAnyMember(sid){ return _cr.memberMap[sid] || (_cr.mathMap || {})[sid] || null; }   /* 이름·학교 조회용(두 명단 공통) */
 async function crLoadAtt(from, to){
   var r = await db.from('cr_attendance').select('*').gte('attend_date', from).lte('attend_date', to);
   if (r.error) throw r.error;
@@ -519,7 +539,7 @@ function crKkCopy(msg, btn){
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(msg).then(done).catch(function(){ window.prompt('아래 멘트를 복사하세요:', msg); });
   else window.prompt('아래 멘트를 복사하세요:', msg);
 }
-function crKkName(sid){ var m = _cr.memberMap[sid]; return m ? m.student.name : '학생'; }
+function crKkName(sid){ var m = crAnyMember(sid); return m ? m.student.name : '학생'; }
 function crMsgIn(sid, date, i, btn){
   var row = attOf(sid, date); if (!row || !row.check_in) { alert('등원 시각이 없습니다.'); return; }
   var slots = slotsFor(sid, date), end = slots.length ? slots[slots.length - 1][1] : '';
@@ -549,8 +569,8 @@ async function crLoadToday(){
   try { await crLoadAtt(_cr.today, _cr.today); crRenderToday(); } catch(e) { showErr(w, e); }
 }
 function crRenderToday(){
-  var w = document.getElementById('today-wrap'), q = (document.getElementById('today-q').value || '').trim();
-  var list = activeMembers(_cr.today).filter(function(m){ return !q || String(m.student.name).indexOf(q) !== -1; });
+  var w = document.getElementById('today-wrap');
+  var list = crRosterFiltered(_cr.today, 'today-kind', 'today-q');   /* [v0.15] 멘토링+수학집중, 드롭다운·이름 필터 */
   var cnt = { plan:0, in:0, out:0, left:0, wait:0, abs:0 };
   var rows = list.map(function(m){
     var row = attOf(m.student_id, _cr.today), j = judgeDay(m.student_id, _cr.today, row);
@@ -559,7 +579,7 @@ function crRenderToday(){
     else if (row && row.check_out) cnt.left++;
     var outsTxt = (row && Array.isArray(row.outs) ? row.outs : []).map(function(o){ return hmShort(o.out) + '~' + (o.back ? hmShort(o.back) : '…'); }).join(', ');
     var outsHtml = (row && Array.isArray(row.outs) ? row.outs : []).map(function(o, i){ return hmShort(o.out) + crKkBtn('crMsgOut', m.student_id, _cr.today, i, !!o.out) + '~' + (o.back ? hmShort(o.back) + crKkBtn('crMsgBack', m.student_id, _cr.today, i, true) : '…' + crOutEtaHtml(o, _cr.today)) + (o.reason ? ' <span class="muted">' + esc(o.reason) + '</span>' : ''); }).join(', ');
-    return { m:m, row:row, j:j, html:'<tr data-sid="' + m.student_id + '"><td><b>' + esc(m.student.name) + '</b><div class="muted">' + esc([m.student.school, m.student.grade].filter(Boolean).join(' ')) + '</div></td>'
+    return { m:m, row:row, j:j, html:'<tr data-sid="' + m.student_id + '"><td><b>' + esc(m.student.name) + '</b>' + crKindBadge(m) + '<div class="muted">' + esc([m.student.school, m.student.grade].filter(Boolean).join(' ')) + '</div></td>'
       + '<td class="plan ' + (j.plan ? '' : 'none') + '" style="font-weight:700;color:' + (j.plan ? '#0f766e' : '#cbd5e1') + '">' + (j.plan ? slotsText(j.slots) + '<div class="muted">' + min2hm(j.plan) + '</div>' : '계획 없음') + '</td>'
       + '<td style="white-space:nowrap">' + (row && row.check_in ? hmShort(row.check_in) + crKkBtn('crMsgIn', m.student_id, _cr.today, 0, true) : '—') + '</td><td>' + (outsHtml || '—') + '</td><td style="white-space:nowrap">' + (row && row.check_out ? hmShort(row.check_out) + crKkBtn('crMsgLeave', m.student_id, _cr.today, 0, true) : '—') + '</td>'
       + '<td>' + judgeTag(j) + (row && row.excuse ? ' <span class="muted">' + esc(row.excuse) + '</span>' : '') + '</td>'
@@ -569,7 +589,7 @@ function crRenderToday(){
   var order = { out:0, in:1, wait:2, abs:3, late:4, early:4, 'late+early':4, ok:5, free:5, exc:6, none:7 };
   rows.sort(function(a,b){ var d = (order[a.j.status] ?? 9) - (order[b.j.status] ?? 9); return d || String(a.m.student.name).localeCompare(String(b.m.student.name), 'ko'); });
   document.getElementById('today-stats').textContent = '등록 ' + list.length + '명 · 오늘 계획 ' + cnt.plan + '명 · 재실 ' + cnt.in + ' · 외출 ' + cnt.out + ' · 하원 ' + cnt.left + ' · 미등원 ' + cnt.wait + ' · 결석 ' + cnt.abs;
-  if (!rows.length) { w.innerHTML = '<div class="muted" style="padding:30px;text-align:center">등록된 학생이 없습니다. [학생 등록] 탭에서 추가하세요.</div>'; return; }
+  if (!rows.length) { w.innerHTML = '<div class="muted" style="padding:30px;text-align:center">해당하는 학생이 없습니다. (멘토링은 [학생 등록] 탭, 수학집중은 [스케줄 조사(수학집중)] 탭에서 추가)</div>'; return; }
   w.innerHTML = '<table class="grid"><thead><tr><th>학생</th><th>오늘 계획</th><th>등원</th><th>외출</th><th>하원</th><th>상태</th><th>실제</th><th></th></tr></thead><tbody>' + rows.map(function(r){ return r.html; }).join('') + '</tbody></table>';
 }
 
@@ -584,9 +604,9 @@ async function crLoadWeek(){
   try { await crLoadAtt(from, to); crRenderWeek(); } catch(e) { showErr(w, e); }
 }
 function crRenderWeek(){
-  var w = document.getElementById('week-wrap'), q = (document.getElementById('week-q').value || '').trim(), sort = document.getElementById('week-sort').value;
+  var w = document.getElementById('week-wrap'), sort = document.getElementById('week-sort').value;
   var days = [0,1,2,3,4].map(function(i){ return addDays(_cr.weekStart, i); });
-  var list = activeMembers(_cr.weekStart).filter(function(m){ return !q || String(m.student.name).indexOf(q) !== -1; });
+  var list = crRosterFiltered(_cr.weekStart, 'week-kind', 'week-q');   /* [v0.15] 멘토링+수학집중 */
   var rows = list.map(function(m){
     var plan = 0, real = 0, cells = days.map(function(d){
       var row = attOf(m.student_id, d), j = judgeDay(m.student_id, d, row);
@@ -612,7 +632,7 @@ function crRenderWeek(){
    [DAY MODAL] 그날 기록 수정 (등원·외출·하원·면제·메모)
 ============================================================ */
 function crDayModal(sid, date){
-  var m = _cr.memberMap[sid]; if (!m) return;
+  var m = crAnyMember(sid); if (!m) return;
   var row = attOf(sid, date), outs = (row && Array.isArray(row.outs)) ? row.outs : [], slots = slotsFor(sid, date);
   var ex = document.getElementById('cr-modal'); if (ex) ex.remove();
   var el = document.createElement('div'); el.className = 'modal'; el.id = 'cr-modal';
@@ -676,12 +696,12 @@ function crSchedInit(){
 function crSchedFromChange(){ var f = document.getElementById('sch-from'); if (f.value) f.value = mondayOf(f.value); crSchedRender(); }
 function crSchedRender(){
   var w = document.getElementById('sch-list'), q = (document.getElementById('sch-q').value || '').trim(), from = document.getElementById('sch-from').value || mondayOf(_cr.today);
-  var list = activeMembers(_cr.today).filter(function(m){ return !q || String(m.student.name).indexOf(q) !== -1; });
-  if (!list.length) { w.innerHTML = '<div class="muted" style="padding:30px;text-align:center">' + (q ? '검색 결과가 없습니다.' : '등록된 학생이 없습니다. [학생 등록] 탭에서 추가하세요.') + '</div>'; crSchedTotal(); return; }
+  var list = crRosterFiltered(_cr.today, 'sch-kind', 'sch-q');   /* [v0.15] 멘토링+수학집중 */
+  if (!list.length) { w.innerHTML = '<div class="muted" style="padding:30px;text-align:center">' + (q ? '검색 결과가 없습니다.' : '해당하는 학생이 없습니다.') + '</div>'; crSchedTotal(); return; }
   var allOn = list.every(function(m){ return _crSchSel[m.student_id]; });
   w.innerHTML = '<table class="grid"><thead><tr><th><input type="checkbox"' + (allOn ? ' checked' : '') + ' title="보이는 학생 모두" onchange="crSchedCheckAll(this.checked)"></th><th>학생</th><th>학교·학년</th><th>현재 스케줄(주)</th><th>' + md(from) + ' 주 적용본</th><th></th></tr></thead><tbody>'
     + list.map(function(m){ var cur = schedFor(m.student_id, _cr.today), at = schedFor(m.student_id, from), exact = _cr.schedules.find(function(x){ return x.student_id === m.student_id && x.effective_from === from; });
-      return '<tr' + (_crSchLoaded === m.student_id ? ' style="background:#fef9c3"' : '') + '><td><input type="checkbox"' + (_crSchSel[m.student_id] ? ' checked' : '') + ' onchange="crSchedCheck(\'' + m.student_id + '\',this.checked)"></td><td><b>' + esc(m.student.name) + '</b></td><td class="muted">' + esc([m.student.school, m.student.grade].filter(Boolean).join(' ')) + '</td>'
+      return '<tr' + (_crSchLoaded === m.student_id ? ' style="background:#fef9c3"' : '') + '><td><input type="checkbox"' + (_crSchSel[m.student_id] ? ' checked' : '') + ' onchange="crSchedCheck(\'' + m.student_id + '\',this.checked)"></td><td><b>' + esc(m.student.name) + '</b>' + crKindBadge(m) + '</td><td class="muted">' + esc([m.student.school, m.student.grade].filter(Boolean).join(' ')) + '</td>'
         + '<td>' + (cur ? '<b>' + min2hm(cur.weekly_minutes) + '</b> <span class="muted">(' + md(cur.effective_from) + '~)</span>' : '<span class="muted">없음</span>') + '</td>'
         + '<td>' + (exact ? '<b>' + min2hm(exact.weekly_minutes) + '</b> <span class="muted">(이 주 저장본)</span>' : (at ? min2hm(at.weekly_minutes) + ' <span class="muted">(' + md(at.effective_from) + '~ 이어짐)</span>' : '<span class="muted">없음</span>')) + '</td>'
         + '<td style="white-space:nowrap"><button class="btn sm" onclick="crSchedLoad(\'' + m.student_id + '\')">불러오기</button> <button class="btn sm" onclick="crSchedHist(\'' + m.student_id + '\')">이력</button></td></tr>'; }).join('') + '</tbody></table>';
@@ -689,7 +709,7 @@ function crSchedRender(){
   if (_crSchHist) crSchedHist(_crSchHist, true);
 }
 function crSchedCheck(sid, on){ _crSchSel[sid] = !!on; crSchedTotal(); }
-function crSchedCheckAll(on){ var q = (document.getElementById('sch-q').value || '').trim(); activeMembers(_cr.today).forEach(function(m){ if (!q || String(m.student.name).indexOf(q) !== -1) _crSchSel[m.student_id] = !!on; }); crSchedRender(); }
+function crSchedCheckAll(on){ crRosterFiltered(_cr.today, 'sch-kind', 'sch-q').forEach(function(m){ _crSchSel[m.student_id] = !!on; }); crSchedRender(); }   /* [v0.15] 보이는 학생(구분·검색 필터 뒤)만 */
 /* 구간표(월~금 × CR_MAX_SLOTS) 그리기 — slots 로 채운다 */
 function crSchedEditor(slots, note){
   var ed = document.getElementById('sch-editor');
@@ -708,7 +728,7 @@ function crSchedEditor(slots, note){
 }
 /* 학생의 (적용 시작 주 기준) 스케줄을 구간표에 채운다 — 같은 주 저장본이 있으면 그것, 없으면 직전 적용본 */
 function crSchedLoad(sid, from){
-  var m = _cr.memberMap[sid]; if (!m) return;
+  var m = crAnyMember(sid); if (!m) return;
   from = from || document.getElementById('sch-from').value || mondayOf(_cr.today);
   var exact = _cr.schedules.find(function(x){ return x.student_id === sid && x.effective_from === from; }), base = exact || schedFor(sid, from);
   _crSchLoaded = sid;
@@ -716,7 +736,7 @@ function crSchedLoad(sid, from){
   crSchedRender();
 }
 function crSchedHist(sid, keep){
-  var hist = document.getElementById('sch-history'), m = _cr.memberMap[sid];
+  var hist = document.getElementById('sch-history'), m = crAnyMember(sid);
   if (!keep && _crSchHist === sid) { _crSchHist = null; hist.innerHTML = ''; return; }
   _crSchHist = sid;
   var list = _cr.schedules.filter(function(s){ return s.student_id === sid; }).sort(function(a,b){ return a.effective_from < b.effective_from ? 1 : -1; });
@@ -748,11 +768,11 @@ function crSchedCopy(d){
   crSchedTotal();
 }
 async function crSchedSave(){
-  var from = document.getElementById('sch-from').value, sids = Object.keys(_crSchSel).filter(function(k){ return _crSchSel[k] && _cr.memberMap[k]; });
+  var from = document.getElementById('sch-from').value, sids = Object.keys(_crSchSel).filter(function(k){ return _crSchSel[k] && crAnyMember(k); });
   if (!sids.length) { alert('학생을 체크하세요.'); return; }
   if (!from) { alert('적용 시작일을 넣으세요.'); return; }
   var r = crSchedRead(); if (r.err) { alert(r.err); return; }
-  var names = sids.map(function(k){ return _cr.memberMap[k].student.name; });
+  var names = sids.map(function(k){ return crAnyMember(k).student.name; });
   var over = sids.filter(function(k){ return _cr.schedules.some(function(x){ return x.student_id === k && x.effective_from === from; }); }).length;
   if (!confirm(sids.length + '명(' + names.slice(0, 5).join(', ') + (names.length > 5 ? ' 외 ' + (names.length - 5) + '명' : '') + ')에게 ' + md(from) + ' 주부터 ' + (Object.keys(r.slots).length ? '주 ' + min2hm(r.total) + ' 스케줄' : '"계획 없음"(모든 요일 비어 있음)') + '을 적용할까요?' + (over ? '\n\n⚠ ' + over + '명은 같은 주 적용본이 있어 덮어씁니다.' : ''))) return;
   var rows = sids.map(function(k){ return { student_id: k, effective_from: from, slots: r.slots, weekly_minutes: r.total, created_by: _cr.user ? _cr.user.id : null }; });
@@ -993,7 +1013,7 @@ function crSurveyView(sid){
     + '<div class="muted" style="margin-bottom:6px">' + crSurveyTag(r.status) + ' · 제출 ' + crSurveyWhen(r.submitted_at) + (r.applied_at ? ' · 반영 ' + crSurveyWhen(r.applied_at) : '') + (cur ? ' · 현재 스케줄 주 ' + min2hm(cur.weekly_minutes) + ' (' + md(cur.effective_from) + '~)' : ' · 현재 스케줄 없음') + '</div>'
     + '<table class="svt"><thead><tr><th style="width:36px">요일</th><th>학생이 적은 내용</th><th>→ 공부 구간(반영될 계획)</th></tr></thead><tbody>' + rows + '</tbody></table>'
     + '<div class="muted">주 계획 합계 <b style="color:#0f766e">' + min2hm(total) + '</b>. 점심(12:00~13:00 고정)·타학원 시간은 구간 사이로 남아 외출로 세지 않습니다. 반영 뒤 🗓 스케줄 탭에서 손볼 수 있습니다.</div>'
-    + (_svKind === 'math' && !_cr.memberMap[sid] ? '<div class="muted" style="color:#b45309;margin-top:4px">⚠ 출결 명단(👥 학생)에 없는 학생입니다. 반영하면 스케줄 적용본은 저장되지만, 출결 판정은 명단에 등록한 뒤부터 씁니다.</div>' : '')
+    + (_svKind === 'math' && !_cr.memberMap[sid] ? '<div class="muted" style="margin-top:4px">수학집중 명단 학생입니다. 반영하면 오늘 현황·주간표에 수학집중 뱃지로 올라오고 키오스크 코드로 출결을 찍습니다.</div>' : '')
     + '<div class="frow" style="margin-top:12px"><span>적용 시작</span><span><input type="date" id="sv-from" value="' + crSurveyNextMonday() + '" style="width:170px" onchange="this.value=this.value?mondayOf(this.value):this.value"> <span class="muted">월요일 기준 · 기본 다음 주</span></span></div>'
     + '</div><div class="mfoot"><button class="btn" onclick="document.getElementById(\'cr-modal\').remove()">닫기</button>'
     + '<button class="btn" onclick="crSurveyEdit(\'' + sid + '\')">✎ 수정</button><button class="btn danger" onclick="crSurveyDelete(\'' + sid + '\')">🗑 조사 삭제</button><span style="flex:1"></span>'
@@ -1279,7 +1299,7 @@ function crRptBuild(m, w){
     + '</div><div class="cp-note">' + note + '</div></div>';
 }
 async function crRptMake(sid, btn){
-  var m = _cr.memberMap[sid]; if (!m) { alert('학생 정보를 찾을 수 없습니다.'); return; }
+  var m = crAnyMember(sid); if (!m) { alert('학생 정보를 찾을 수 없습니다.'); return; }
   if (typeof html2canvas !== 'function') { alert('이미지 라이브러리를 불러오지 못했습니다. 새로고침 후 다시 시도해주세요.'); return; }
   var orig = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.textContent = '생성중…'; }
