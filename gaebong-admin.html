@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BMAPS">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<title>BMAPS · 개봉관 출결 관리 [v0.15-gb]</title>
+<title>BMAPS · 개봉관 출결 관리 [v0.16-gb]</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="assets/boot-retry.js?v=1"></script>
 <script src="assets/cr-survey-rules.js?v=8"></script>
@@ -167,9 +167,10 @@
 <body>
 <div class="app">
   <div class="topbar">
-    <span class="t">🏢 BMAPS · 개봉관 출결 관리</span><span class="v">v0.15-gb</span>
+    <span class="t">🏢 BMAPS · 개봉관 출결 관리</span><span class="v">v0.16-gb</span>
     <span class="sp"></span>
     <button onclick="window.open('/gaebong.html', '_blank')" title="패드용 키오스크 화면을 새 창으로 엽니다">📱 키오스크 열기</button>
+    <button id="cr-update-btn" onclick="crSendUpdate()" style="background:#7c3aed;border-color:#8b5cf6" title="개봉관 키오스크·관리 화면 전부를 원격으로 새로고침(코드 업데이트)">📲 업데이트</button>
   </div>
   <div class="body">
 
@@ -278,7 +279,7 @@
 const SUPABASE_URL = 'https://qtpftloyumtffvgurvqv.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_XGP9n-2fuBQFuJlAA5MJ8w_R8JYIi9O';
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-window.GAEBONG_VERSION = 'v0.15-gb';   /* 관리 전용. 키오스크는 gaebong.html(별도 파일). ⚠ 처음엔 tools/cheongna/clone_gaebong.py 가 cheongna-admin.html 에서 찍어 낸 복제본이었으나 v0.9-gb 부터 개봉관 전용(등원 체크만·유형 3종 스케줄)으로 갈라짐 — 공통 수정은 두 파일에 각각 반영 */
+window.GAEBONG_VERSION = 'v0.16-gb';   /* 관리 전용. 키오스크는 gaebong.html(별도 파일). ⚠ 처음엔 tools/cheongna/clone_gaebong.py 가 cheongna-admin.html 에서 찍어 낸 복제본이었으나 v0.9-gb 부터 개봉관 전용(등원 체크만·유형 3종 스케줄)으로 갈라짐 — 공통 수정은 두 파일에 각각 반영 */
 var GB_BRANCH_IDS = ['95f6de68-7cc2-4dd6-b47b-d4126e3da473', '9a5d7926-9af2-4bf3-8bae-0a7b6c679c7d'];   /* branches.개봉 고등·개봉 중등 — 학생 등록 목록 기본 범위 + 데스크 접근 판정 */
 var DAY_KO = ['일','월','화','수','목','금','토'];
 var CR_LUNCH = [12 * 60, 13 * 60];
@@ -432,12 +433,27 @@ async function crCheckAuth(){
     crShowAdmin();
   } catch(e) { el.textContent = '인증 오류: ' + (e.message || e); }
 }
+/* [UPDATE] 원격 새로고침 — 청라관(cheongna v0.16/v1.3)과 같은 방식, 채널만 개봉관 전용(gb-reload-bc): 관리 화면의 [📲 업데이트] 버튼이 realtime broadcast 를 쏘면
+   같은 채널을 듣는 개봉관 키오스크·관리 화면 전부가 캐시를 우회해 다시 연다(사용자 요청 12/31). DB 표 없음, 발행 설정 불필요 */
+var _crReloadCh = null;
+function crForceReload(){ try { location.replace(location.pathname + '?_upd=' + Date.now()); } catch(e) { location.reload(); } }
+function crReloadListen(){
+  try { if (db && db.channel) _crReloadCh = db.channel('gb-reload-bc', { config:{ broadcast:{ self:false } } }).on('broadcast', { event:'reload' }, function(){ crForceReload(); }).subscribe(); }
+  catch(e) { console.warn('[gbReload] 구독 실패:', e); }
+}
+async function crSendUpdate(){
+  if (!confirm('개봉관 키오스크·관리 화면을 전부 새로고침할까요?\n키오스크에서 코드를 치던 중이면 처음 화면으로 돌아갑니다.')) return;
+  var btn = document.getElementById('cr-update-btn'); if (btn) { btn.disabled = true; btn.textContent = '업데이트 중…'; }
+  try { if (_crReloadCh) await _crReloadCh.send({ type:'broadcast', event:'reload', payload:{ at: Date.now() } }); } catch(e) { console.warn('[gbReload] 전송 실패:', e); }
+  setTimeout(crForceReload, 600);
+}
 async function crShowAdmin(){
   _cr.today = bizToday();
   if (!_cr.weekStart) _cr.weekStart = mondayOf(_cr.today);
   try { await crLoadBase(); } catch(e) { showErr(document.getElementById('today-wrap'), e); showErr(document.getElementById('week-wrap'), e); showErr(document.getElementById('mem-wrap'), e); return; }
   crTab(_cr.tab);
   crLiveStart();
+  crReloadListen();
 }
 function crTab(t){
   _cr.tab = t;
