@@ -3713,7 +3713,7 @@
           <button class="btn-sm" id="kr-tab-korean" onclick="krTab('korean')" style="padding:8px 16px;font-size:13px;font-weight:700;border-radius:8px;border:1.5px solid #15803d;background:#15803d;color:#fff;cursor:pointer">📖 국어</button>
           <button class="btn-sm" id="kr-tab-english" onclick="krTab('english')" style="padding:8px 16px;font-size:13px;font-weight:700;border-radius:8px;border:1.5px solid var(--border);background:#fff;color:var(--text-sub);cursor:pointer">🔤 영어</button>
         </div>
-        <div id="kr-ko">
+        <div id="kr-ko">   <!-- [1/1] 국어·영어 공용 UI: 탭이 _kr.subj 만 바꾸고 회차 목록을 다시 읽는다 -->
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
             <select id="kr-date" onchange="krOnDate()" style="padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;min-width:220px;background:#fff"><option value="">회차를 선택하세요</option></select>
             <button id="kr-gen-btn" onclick="krGenerateAll(false)" disabled style="padding:8px 14px;border:none;border-radius:8px;background:#15803d;color:#fff;font-size:13px;font-weight:700;cursor:pointer">⚡ 제출 학생 분석표 일괄 생성</button>
@@ -3723,9 +3723,6 @@
           </div>
           <div id="kr-progress" style="display:none;margin-bottom:10px"><div style="height:8px;background:#e2e8f0;border-radius:4px;overflow:hidden"><i id="kr-progress-bar" style="display:block;height:100%;width:0;background:#15803d;transition:width .2s"></i></div><div id="kr-progress-txt" style="font-size:12px;color:#475569;margin-top:4px"></div></div>
           <div id="kr-list"><div style="padding:30px;text-align:center;color:#94a3b8;font-size:13px">회차를 선택한 뒤 [분석표 일괄 생성]을 누르세요.</div></div>
-        </div>
-        <div id="kr-en" style="display:none">
-          <div style="padding:40px 20px;text-align:center;color:#94a3b8;font-size:14px;border:1.5px dashed var(--border);border-radius:12px">🔤 영어 모의고사 응시·리포트는 준비 중입니다.<br><span style="font-size:12.5px">영어 시험지 등록과 화면 응시가 열리면 국어와 같은 흐름(회차 → 일괄 생성 → 명단)으로 여기에 나타납니다.</span></div>
         </div>
       </div>
       <!-- 국어 리포트 미리보기 모달 -->
@@ -35191,12 +35188,23 @@ async function tcEumCheck(){
    데이터: ko_exam_list(날짜) → ko_sub_list(시험지별 제출자) → ko_get_result + ko_exam_get(세트, 시험지당 1회 캐시) + ko_list_for_student(과거 회차) — SQL 추가 없음
    생성 문장은 저장하지 않는다(메모리). 저장·선생님 수정은 추후 논의. 영어 탭은 자리만. ══ */
 var _kr = { subj:'korean', sessions:[], date:'', exams:[], rows:[], examCache:{}, resCache:{}, roundsCache:{}, teacherCache:{}, running:false, cancel:false, cssReady:false };
+var KR_BAN_EN = ['내 평균','꾸준','좋습니다','아쉽','우수','노력','안정적','훌륭','비판','하겠습니다','퍼센트','프로','오답 2개 이상 영역','가장 낮은 영역은'];   /* [1/1] 영어는 영역 이름에 '추론·어휘'가 들어가므로 빼고, '유형' 언급은 허용 */
 var KR_BAN = ['최저득점률지문','내 평균','꾸준','좋습니다','아쉽','우수','노력','안정적','훌륭','유형','추론','비판','어휘','하겠습니다'];
 function krEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 function krActor(){ return currentUser && currentUser.id; }
 async function krRpc(name, args){ var r = await db.rpc(name, args); if (r.error) throw new Error(r.error.message || String(r.error)); if (r.data && r.data.error) throw new Error(r.data.error); return r.data; }
 function krShort(a){ return a === '언어와 매체' ? '언매' : a === '화법과 작문' ? '화작' : (a || ''); }
-function krAreaCls(a){ return a === '독서' ? 'r' : a === '문학' ? 'm' : 's'; }
+function krAreaCls(a){ return (a === '독서' || a === '대의 파악') ? 'r' : (a === '문학' || a === '빈칸 추론') ? 'm' : 's'; }
+/* [1/1] 영어 독해 18~45번은 수능 체제에서 번호별 유형이 고정 — 시험지 body 의 area 가 '독해' 하나뿐이라 번호로 6영역·유형을 붙인다(시안 en_mockup.html 과 동일) */
+var KR_EN_GROUPS = [
+  { range: '18~24', area: '대의 파악', types: { 18: '목적', 19: '심경', 20: '주장', 21: '함축 의미', 22: '요지', 23: '주제', 24: '제목' } },
+  { range: '25~28', area: '세부 정보', types: { 25: '도표', 26: '내용 일치', 27: '안내문', 28: '안내문' } },
+  { range: '29~30', area: '어법·어휘', types: { 29: '어법', 30: '어휘' } },
+  { range: '31~34', area: '빈칸 추론', types: { 31: '빈칸', 32: '빈칸', 33: '빈칸', 34: '빈칸' } },
+  { range: '35~40', area: '간접 쓰기', types: { 35: '무관한 문장', 36: '순서', 37: '순서', 38: '삽입', 39: '삽입', 40: '요약' } },
+  { range: '41~45', area: '장문 독해', types: { 41: '제목', 42: '어휘', 43: '순서', 44: '지칭', 45: '내용 일치' } }];
+var KR_EN_LISTEN = 100;   /* 듣기(1~17)는 화면 응시가 없어 만점 가정: 총점을 100 으로 맞추고 모자란 만큼을 듣기 점수로 친다 */
+function krEnGroup(no){ for (var i = 0; i < KR_EN_GROUPS.length; i++){ var r = krRange(KR_EN_GROUPS[i].range); if (r.indexOf(no) >= 0) return KR_EN_GROUPS[i]; } return null; }
 function krRange(r){ var m = String(r || '').match(/(\d+)\s*[~-]\s*(\d+)/); if (!m) return []; var o = []; for (var i = +m[1]; i <= +m[2]; i++) o.push(i); return o; }
 function krLocal(){ return /^(localhost|127\.0\.0\.1)$/.test(location.hostname); }
 
@@ -35204,11 +35212,18 @@ async function initExamReport(){
   krTab(_kr.subj);
   if (!_kr.sessions.length) await krLoadSessions();
 }
+function krSubjName(){ return _kr.subj === 'english' ? '영어' : '국어'; }
 function krTab(t){
-  _kr.subj = t;
-  ['korean','english'].forEach(function(k){ var b = document.getElementById('kr-tab-' + k); if (!b) return; var on = k === t; b.style.background = on ? '#15803d' : '#fff'; b.style.color = on ? '#fff' : 'var(--text-sub)'; b.style.borderColor = on ? '#15803d' : 'var(--border)'; });
-  document.getElementById('kr-ko').style.display = t === 'korean' ? '' : 'none';
-  document.getElementById('kr-en').style.display = t === 'english' ? '' : 'none';
+  if (_kr.running){ alert('생성 중에는 과목을 바꿀 수 없습니다. [■ 중단] 뒤에 바꾸세요.'); return; }
+  var changed = _kr.subj !== t; _kr.subj = t;
+  ['korean','english'].forEach(function(k){ var b = document.getElementById('kr-tab-' + k); if (!b) return; var on = k === t, col = k === 'english' ? '#1d4ed8' : '#15803d'; b.style.background = on ? col : '#fff'; b.style.color = on ? '#fff' : 'var(--text-sub)'; b.style.borderColor = on ? col : 'var(--border)'; });
+  if (changed){   /* [1/1] 영어 탭: 같은 화면을 쓰고 회차 목록만 과목에 맞게 다시 읽는다(시안 reports/ko_report_mockup/en_mockup.html) */
+    _kr.rows = []; _kr.exams = []; _kr.date = '';
+    var info = document.getElementById('kr-info'); if (info) info.textContent = '';
+    var g = document.getElementById('kr-gen-btn'), rg = document.getElementById('kr-regen-btn'); if (g) g.disabled = true; if (rg) rg.disabled = true;
+    var p = document.getElementById('kr-progress'); if (p) p.style.display = 'none';
+    krRenderList(); krLoadSessions();
+  }
 }
 /* 회차 목록: 시험지 카탈로그(ko_admin_catalog — bety-admin 📚 모의고사 관리와 같은 출처)를 과목별 session_date 로 묶는다.
    12/23 카탈로그 전환 뒤 국어·영어는 weekend_sessions 회차 행을 만들지 않으므로 옛 조회(program=korean)는 늘 비어 있었다 (2026-12-30) */
@@ -35249,7 +35264,7 @@ async function krOnDate(){
     var exams = await krRpc('ko_exam_list', { p_actor_id: krActor(), p_session_date: _kr.date, p_subject: _kr.subj });
     _kr.exams = (exams || []).filter(function(e){ return e.question_count > 0; });
     var n = _kr.exams.reduce(function(a, e){ return a + (+e.submit_cnt || 0); }, 0);
-    info.textContent = _kr.exams.length ? ('시험지 ' + _kr.exams.length + '개 · 제출 ' + n + '명 (' + _kr.exams.map(function(e){ return (e.elective || '공통') + ' ' + (e.submit_cnt || 0) + '명'; }).join(', ') + ')') : '이 날짜에 등록된 국어 시험지가 없습니다.';
+    info.textContent = _kr.exams.length ? ('시험지 ' + _kr.exams.length + '개 · 제출 ' + n + '명 (' + _kr.exams.map(function(e){ return (e.elective || '공통') + ' ' + (e.submit_cnt || 0) + '명'; }).join(', ') + ')') : '이 날짜에 등록된 ' + krSubjName() + ' 시험지가 없습니다.';
     gen.disabled = !n;
   } catch(e){ info.textContent = '시험지 조회 실패: ' + (e.message || e); }
 }
@@ -35308,7 +35323,7 @@ async function krBuildRow(row, regen){
     row.R.comment = c.text; row.R.commentSrc = c.src;
     row.html = krRenderHtml(row.R);
     row.status = 'ok';
-  } catch(e){ console.error('[국어 리포트]', row.name, e); row.status = 'fail'; row.err = (e && e.message) || String(e); }
+  } catch(e){ console.error('[' + krSubjName() + ' 리포트]', row.name, e); row.status = 'fail'; row.err = (e && e.message) || String(e); }
   krRenderRow(row);
 }
 async function krRegen(i){ var row = _kr.rows[i]; if (!row || _kr.running) return; await krBuildRow(row, true); }
@@ -35338,6 +35353,7 @@ async function krLoadTeachers(sids){
 /* 세트·정오로 한 회차의 집계 (현재 회차와 과거 회차 모두 같은 계산) */
 function krAgg(exam, res){
   var ok = {}, pts = {}; (res.items || []).forEach(function(it){ ok[it.q_no] = !!it.is_correct; pts[it.q_no] = +it.points || 0; });
+  if (exam.subject === 'english') return krAggEn(exam, res, ok, pts);
   var sets = (exam.sets || []).map(function(s){
     var qs = (s.questions || []).map(function(q){ return { no: +q.no, pts: pts[q.no] != null ? pts[q.no] : (+q.points || 0), ok: !!ok[q.no] }; }).sort(function(a, b){ return a.no - b.no; });
     var got = 0, tot = 0; qs.forEach(function(q){ tot += q.pts; if (q.ok) got += q.pts; });
@@ -35347,13 +35363,33 @@ function krAgg(exam, res){
   var total = +res.total_score || sets.reduce(function(a, s){ return a + s.tot; }, 0), score = +res.score || 0;
   return { sets: sets, areas: areas, total: total, score: score, pct: total ? Math.round(score / total * 1000) / 10 : 0, items: res.items || [] };
 }
+/* [1/1] 영어: 문항을 번호 고정표(KR_EN_GROUPS)로 6영역에 묶고, 점수 = 독해 득점 + 듣기 만점 가정분 / 100 */
+function krAggEn(exam, res, ok, pts){
+  var all = []; (exam.sets || []).forEach(function(s){ (s.questions || []).forEach(function(q){ all.push({ no: +q.no, pts: pts[q.no] != null ? pts[q.no] : (+q.points || 0), ok: !!ok[q.no] }); }); });
+  all.sort(function(a, b){ return a.no - b.no; });
+  var sets = [], rest = [];
+  KR_EN_GROUPS.forEach(function(g){
+    var nos = krRange(g.range), qs = all.filter(function(q){ return nos.indexOf(q.no) >= 0; });
+    if (!qs.length) return;
+    qs.forEach(function(q){ q.type = g.types[q.no] || ''; });
+    var got = 0, tot = 0; qs.forEach(function(q){ tot += q.pts; if (q.ok) got += q.pts; });
+    sets.push({ range: g.range, area: g.area, qs: qs, got: got, tot: tot, wrong: qs.filter(function(q){ return !q.ok; }).length });
+  });
+  all.forEach(function(q){ if (!krEnGroup(q.no)) rest.push(q); });
+  if (rest.length){ var g2 = 0, t2 = 0; rest.forEach(function(q){ q.type = ''; t2 += q.pts; if (q.ok) g2 += q.pts; }); sets.push({ range: rest[0].no + '~' + rest[rest.length - 1].no, area: '기타', qs: rest, got: g2, tot: t2, wrong: rest.filter(function(q){ return !q.ok; }).length }); }
+  var areas = {}; sets.forEach(function(s){ var a = areas[s.area] || (areas[s.area] = { got: 0, tot: 0 }); a.got += s.got; a.tot += s.tot; });
+  var rTot = sets.reduce(function(a, s){ return a + s.tot; }, 0), rGot = sets.reduce(function(a, s){ return a + s.got; }, 0);
+  var lb = Math.max(0, KR_EN_LISTEN - rTot), total = rTot + lb, score = rGot + lb;
+  return { sets: sets, areas: areas, total: total, score: score, pct: total ? Math.round(score / total * 1000) / 10 : 0, items: res.items || [],
+           en: true, lb: lb, reading: { got: rGot, tot: rTot, n: all.length, correct: all.filter(function(q){ return q.ok; }).length } };
+}
 async function krCollect(row){
   var exam = await krExam(row.exam_id), res = await krResult(row.sid, row.exam_id);
   var cur = krAgg(exam, res);
   /* 과거 회차: 제출된 것 중 이 날짜 이전 최근 4회 (학생이 비활성이면 과거 없이) */
   var hist = [];
   try {
-    var lr = _kr.roundsCache[row.sid] || (_kr.roundsCache[row.sid] = await krRpc('ko_list_for_student', { p_student_id: row.sid }));
+    var lr = _kr.roundsCache[row.sid] || (_kr.roundsCache[row.sid] = await krRpc('ko_list_for_student', { p_student_id: row.sid, p_subject: _kr.subj }));
     var cands = [];
     ((lr && lr.rounds) || []).forEach(function(rd){ (rd.exams || []).forEach(function(e){ if (e.submitted && rd.session_date < _kr.date) cands.push({ date: rd.session_date, id: e.id }); }); });
     cands.sort(function(a, b){ return b.date.localeCompare(a.date); });
@@ -35361,7 +35397,7 @@ async function krCollect(row){
     for (var i = 0; i < cands.length; i++){
       try { var ex2 = await krExam(cands[i].id), r2 = await krResult(row.sid, cands[i].id); hist.push({ date: cands[i].date, agg: krAgg(ex2, r2) }); } catch(e){}
     }
-  } catch(e){ console.warn('[국어 리포트 과거 회차]', row.name, e); }
+  } catch(e){ console.warn('[' + krSubjName() + ' 리포트 과거 회차]', row.name, e); }
   hist.sort(function(a, b){ return a.date.localeCompare(b.date); });
   var trend = hist.map(function(h){ return { date: h.date, label: krRoundLabel(h.date, true), pct: h.agg.pct }; });
   trend.push({ date: _kr.date, label: krRoundLabel(_kr.date, true), pct: cur.pct, cur: true });
@@ -35378,8 +35414,8 @@ async function krCollect(row){
   var lowArea = Object.keys(cur.areas).filter(function(a){ return cur.areas[a].tot; }).sort(function(a, b){ return cur.areas[a].got / cur.areas[a].tot - cur.areas[b].got / cur.areas[b].tot; })[0] || null;
   var lowSet = cur.sets.filter(function(s){ return s.tot; }).slice().sort(function(a, b){ return a.got / a.tot - b.got / b.tot; })[0] || null;
   var multi = cur.sets.filter(function(s){ return s.wrong >= 2; });
-  return { u: { name: row.name, school: row.school, grade: row.grade, teacher: _kr.teacherCache[row.sid] || '' },
-           exam: { date: _kr.date, round: krRoundLabel(_kr.date), elective: row.elective || row.exam.elective || '', qcount: all.length, duration: row.exam.duration_min },
+  return { subj: _kr.subj, u: { name: row.name, school: row.school, grade: row.grade, teacher: _kr.teacherCache[row.sid] || '' },
+           exam: { date: _kr.date, round: krRoundLabel(_kr.date), elective: row.elective || row.exam.elective || '', qcount: all.length, duration: row.exam.duration_min, range: cur.en && all.length ? ('독해 ' + all[0].no + '~' + all[all.length - 1].no + '번') : '' },
            cur: cur, trend: trend, delta: delta, areaAvg: areaAvg, wrong: wrong, kp: kp, lostBy: lostBy, worstArea: worstArea, lowArea: lowArea, lowSet: lowSet, multi: multi, lost: cur.total - cur.score };
 }
 /* ── 분석 내용: Gemini(기존 프록시, thinking 끔) → 길이·금지어 검사 → 실패하면 규칙 문장 ── */
@@ -35393,6 +35429,44 @@ function krSummaryJson(R){
            '오답 2개 이상 지문': R.multi.slice().sort(function(a, b){ return a.got / a.tot - b.got / b.tot; }).slice(0, 3).map(function(s){ return s.area + ' ' + s.range; }),
            '오답 2개 이상 지문 그 밖의 개수': Math.max(0, R.multi.length - 3),
            '3점문항오답수': R.kp.t3 - R.kp.c3, '3점문항으로잃은점수': (R.kp.t3 - R.kp.c3) * 3, '잃은점수': R.lost };
+}
+function krSummaryJsonEn(R){
+  var areas = {}; Object.keys(R.cur.areas).forEach(function(a){ var x = R.cur.areas[a]; areas[a] = { '득점': x.got, '배점': x.tot, '득점률': x.tot ? Math.round(x.got / x.tot * 100) : 0, '최근5회평균': R.areaAvg[a], '최근5회평균대비': R.areaAvg[a] != null && x.tot ? Math.round(x.got / x.tot * 100) - R.areaAvg[a] : null }; });
+  var lowSet = R.cur.sets.filter(function(s){ return s.area === R.lowArea; })[0] || null;
+  return { '회차': R.exam.round + ' (' + R.exam.date + ')', '학년': R.u.grade, '점수': R.cur.score, '총점': R.cur.total, '듣기': '화면 응시 없음 · ' + R.cur.lb + '점 만점 가정', '독해득점': R.cur.reading.got, '독해배점': R.cur.reading.tot,
+           '독해맞은문항': R.cur.reading.correct, '독해전체문항': R.cur.reading.n, '지난회차대비': R.delta ? (R.delta.v + R.delta.unit) : '첫 응시',
+           '최근5회득점률': R.trend.map(function(t){ return t.pct; }), '영역별': areas,
+           '득점률이 가장 낮은 영역': R.lowArea, '그 영역 문항 범위': lowSet ? lowSet.range + '번' : null, '그 영역 오답수': lowSet ? lowSet.wrong : null,
+           '오답 2개 이상 영역': R.multi.slice().sort(function(a, b){ return a.got / a.tot - b.got / b.tot; }).slice(0, 3).map(function(s){ return s.area + ' ' + s.range + '번'; }),
+           '오답 유형': R.wrong.map(function(q){ return q.type || ''; }).filter(Boolean),
+           '3점문항오답수': R.kp.t3 - R.kp.c3, '3점문항으로잃은점수': (R.kp.t3 - R.kp.c3) * 3, '잃은점수': R.lost };
+}
+function krPromptEn(R){
+  /* 실측(1/1): 카탈로그 회차 라벨이 길면(시험지 3개 합친 제목) 1문장이 넘치고, 항목 이름이 문장에 새어 나와 문장 꼴을 예시로 못 박았다 */
+  var J = krSummaryJsonEn(R);
+  var round = String(R.exam.round || '').length > 20 ? (R.exam.date.slice(0, 4) + '년 ' + (+R.exam.date.slice(5, 7)) + '월 회차') : R.exam.round;
+  J['회차'] = round + ' (' + R.exam.date + ')';
+  J['1문장 시작 문구'] = round + ' 영어에서 100점 만점에 ' + R.cur.score + '점(듣기 ' + R.cur.lb + '점은 만점 가정)을 기록했으며';
+  return '아래는 한 학생의 영어 모의고사(독해 18~45번, 듣기는 만점 가정) 결과 요약(JSON)입니다. 학부모에게 보내는 성적표의 \'분석 내용\' 칸에 들어갈 글을 쓰세요.\n규칙:\n'
+    + '- 객관적 사실 분석만 씁니다. 칭찬·격려·평가·감상(예: \'꾸준히\', \'아주 좋습니다\', \'아쉽습니다\', \'우수한\', \'노력\', \'안정적\')은 한 마디도 넣지 않습니다.\n'
+    + '- 경어체(~입니다/~했습니다), 공백 포함 230~260자, 딱 4문장, 한 문단, 줄바꿈 없음. 문항 번호 하나하나는 나열하지 않습니다(범위와 개수만). 비율은 반드시 「27%」처럼 % 기호로 씁니다(프로·퍼센트 금지).\n'
+    + '- 1문장: 「1문장 시작 문구」 그대로 시작해 지난 회차 대비 변화(첫 응시면 「이번이 첫 응시입니다」)로 끝냅니다. '
+    + '2문장(70자 안팎): 「최근 5회 평균과 견줘 ○○ 영역 득점률이 N%로 가장 낮았고, 해당 영역 a~b번에서 k문항을 틀렸습니다」 꼴로, 최근 5회 평균이 없으면 「최근 5회 평균과 견줘」는 빼고. '
+    + '3문장(40자 안팎): 「3점 문항 n개를 틀려 m점을 잃었습니다」 꼴. '
+    + '4문장(90자 안팎, 보완 방법): 「○○ a~b번, △△ c~d번을 다시 풀며 오답의 근거 문장을 본문에서 확인하고, 3점 문항을 재풀이해 다음 회차에서 ○○ 영역 득점률을 점검할 필요가 있습니다」 꼴로, 영역은 「오답 2개 이상 영역」의 것(최대 3개, 없으면 가장 낮은 영역)을 씁니다.\n'
+    + '- JSON 의 항목 이름(「오답 2개 이상 영역」「득점률이 가장 낮은 영역」 등)은 문장에 절대 그대로 옮기지 않습니다. 영역 이름과 「오답 유형」의 이름은 써도 되지만 지문의 소재·내용은 지어내지 않습니다. 숫자와 범위는 JSON에 있는 것만 씁니다. 학년은 쓰지 않습니다.\n'
+    + '- 학생 이름, 선생님 1인칭(\'~하겠습니다\')은 쓰지 않습니다.\n'
+    + '응답은 JSON {"comment": "..."} 하나만.\n\n' + JSON.stringify(J);
+}
+function krFallbackCommentEn(R){
+  var a = R.cur.areas, pct = function(x){ return x && x.tot ? Math.round(x.got / x.tot * 100) : 0; };
+  var s1 = R.exam.round + ' 영어에서 100점 만점에 ' + R.cur.score + '점(듣기 ' + R.cur.lb + '점은 만점 가정)을 기록했으며, ' + (R.delta ? ('지난 회차 대비 ' + Math.abs(R.delta.v) + R.delta.unit + ' ' + (R.delta.v > 0 ? '상승' : R.delta.v < 0 ? '하락' : '동일') + '했습니다.') : '이번이 첫 응시입니다.');
+  var ls = R.cur.sets.filter(function(s){ return s.area === R.lowArea; })[0];
+  var s2 = R.lowArea ? ('최근 5회 평균과 견줘 ' + R.lowArea + ' 영역의 득점률이 ' + pct(a[R.lowArea]) + '%로 가장 낮았고' + (ls ? (', 해당 영역 ' + ls.range + '번에서 ' + ls.wrong + '문항을 틀렸습니다.') : '.')) : '';
+  var n3 = R.kp.t3 - R.kp.c3, s3 = '3점 문항 ' + n3 + '개를 틀려 ' + (n3 * 3) + '점을 잃었습니다.';
+  var ml = R.multi.slice().sort(function(x, y){ return x.got / x.tot - y.got / y.tot; });
+  var s4 = ml.length ? (ml.slice(0, 3).map(function(x){ return x.area + ' ' + x.range + '번'; }).join(', ') + (ml.length > 3 ? (' 외 ' + (ml.length - 3) + '개 영역') : '') + '을 다시 풀며 오답의 근거 문장을 본문에서 확인하고, 3점 문항을 재풀이해 다음 회차에서 ' + (R.lowArea || '해당') + ' 영역 득점률을 점검할 필요가 있습니다.') : '오답 문항의 근거 문장을 본문에서 확인하고, 3점 문항을 재풀이해 다음 회차에서 득점률을 점검할 필요가 있습니다.';
+  return [s1, s2, s3, s4].filter(Boolean).join(' ');
 }
 function krPrompt(R){
   return '아래는 한 학생의 국어 모의고사 결과 요약(JSON)입니다. 학부모에게 보내는 성적표의 \'분석 내용\' 칸에 들어갈 글을 쓰세요.\n규칙:\n'
@@ -35415,8 +35489,9 @@ function krFallbackComment(R){
   return [s1, s2, s3, s4].filter(Boolean).join(' ');
 }
 async function krComment(R){
-  if (krLocal()) return { text: krFallbackComment(R), src: 'rule' };   /* 로컬(http.server)은 프록시가 없다 */
-  var body = { model: 'gemini-2.5-flash', contents: [{ parts: [{ text: krPrompt(R) }] }],
+  var en = R.subj === 'english', fb = en ? krFallbackCommentEn : krFallbackComment, ban = en ? KR_BAN_EN : KR_BAN;   /* [1/1] 과목별 프롬프트·금지어·규칙 문장 */
+  if (krLocal()) return { text: fb(R), src: 'rule' };   /* 로컬(http.server)은 프록시가 없다 */
+  var body = { model: 'gemini-2.5-flash', contents: [{ parts: [{ text: en ? krPromptEn(R) : krPrompt(R) }] }],
                generationConfig: { temperature: 0.6, maxOutputTokens: 4096, thinkingConfig: { thinkingBudget: 0 }, responseMimeType: 'application/json',
                                    responseSchema: { type: 'OBJECT', properties: { comment: { type: 'STRING' } }, required: ['comment'] } } };
   var last = '';
@@ -35427,11 +35502,11 @@ async function krComment(R){
       var txt = d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts && d.candidates[0].content.parts[0] && d.candidates[0].content.parts[0].text;
       var c = txt ? (JSON.parse(txt).comment || '') : '';
       c = String(c).replace(/\s+/g, ' ').trim(); last = c;
-      var bad = KR_BAN.some(function(w){ return c.indexOf(w) >= 0; });
+      var bad = ban.some(function(w){ return c.indexOf(w) >= 0; });
       if (c.length >= 200 && c.length <= 320 && !bad) return { text: c, src: 'ai' };
-    } catch(e){ console.warn('[국어 리포트 Gemini]', e); }
+    } catch(e){ console.warn('[' + krSubjName() + ' 리포트 Gemini]', e); }
   }
-  return { text: krFallbackComment(R), src: 'rule' };
+  return { text: fb(R), src: 'rule' };
 }
 /* ── 리포트 HTML (확정 시안: reports/ko_report_mockup/ko_mockup45.html) ── */
 function krEnsureCss(){
@@ -35457,47 +35532,63 @@ function krEnsureCss(){
     ".kr-sheet .lost{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:6px}.kr-sheet .lost div{border:1.5px solid #fecaca;background:#fff5f5;border-radius:10px;padding:7px 10px;display:flex;align-items:baseline;gap:8px}.kr-sheet .lost .q{font-size:20.5px;font-weight:700;color:#dc2626;white-space:nowrap}.kr-sheet .lost .q small{font-size:15px;color:#991b1b;margin-left:4px}.kr-sheet .lost .d{font-size:15px;color:#475569;white-space:nowrap}",
     ".kr-sheet .sum{margin-top:12px;font-size:18.5px;background:#fef2f2;border-radius:10px;padding:10px 14px;line-height:1.5}",
     ".kr-sheet .cmt{font-size:24px;line-height:1.75;color:#1e293b;background:#f8fafc;border-radius:14px;padding:22px 28px;margin-top:4px;word-break:keep-all}",
-    ".kr-sheet .foot{margin-top:16px;font-size:15px;color:#94a3b8;text-align:right}"
+    ".kr-sheet .foot{margin-top:16px;font-size:15px;color:#94a3b8;text-align:right}",
+    /* [1/1] 영어 리포트: 같은 뼈대에 파란 테마(시안 en_mockup.html) + 문항 번호 아래 유형 라벨 */
+    ".kr-sheet .ox-w{display:inline-flex;flex-direction:column;align-items:center;margin:0 3px}.kr-sheet .ox-w small{font-size:12px;color:#64748b;margin-top:2px;white-space:nowrap}",
+    ".kr-sheet.en .topbar{background:linear-gradient(90deg,#1e3a8a,#3b82f6,#bfdbfe)}.kr-sheet.en .brand{background:#1e3a8a}.kr-sheet.en .info{border-color:#dbeafe}.kr-sheet.en .info b{color:#1d4ed8}",
+    ".kr-sheet.en .score{background:linear-gradient(135deg,#1d4ed8,#3b82f6)}.kr-sheet.en .trend{border-color:#dbeafe}.kr-sheet.en .ttl{color:#1e3a8a}.kr-sheet.en .ttl i{background:#3b82f6}",
+    ".kr-sheet.en .band{background:#eff6ff;border-left-color:#3b82f6}.kr-sheet.en .band b{color:#1e3a8a}.kr-sheet.en th{background:#eff6ff;color:#1e3a8a;border-bottom-color:#bfdbfe}",
+    ".kr-sheet.en .ox.o{background:#dbeafe;color:#1d4ed8}.kr-sheet.en .kpis div{background:#eff6ff}.kr-sheet.en .kpis .n{color:#1e3a8a}.kr-sheet.en .bar{margin:9px 0}.kr-sheet.en .bar .n{width:84px;font-size:16px}.kr-sheet.en .bar .v{width:130px;font-size:14px}",
+    ".kr-sheet.en td{padding:7px 5px}.kr-sheet.en .cmt{font-size:21px}"
   ].join('\n');
   document.head.appendChild(st);
 }
-function krTrendSvg(trend){
+function krTrendSvg(trend, C){
+  C = C || { main: '#065f46', acc: '#10b981', dark: '#047857' };
   var W = 278, H = 138, px = 30, py = 18, bw = W - px - 22, bh = H - py - 34, s = '';
   [0, 50, 100].forEach(function(v){ var y = py + bh - (v / 100) * bh; s += '<line x1="' + px + '" y1="' + y + '" x2="' + (px + bw) + '" y2="' + y + '" stroke="#e5e7eb"/><text x="' + (px - 6) + '" y="' + (y + 4) + '" font-size="11" fill="#94a3b8" text-anchor="end">' + v + '</text>'; });
   if (trend.length === 1) return s + '<text x="' + (px + bw / 2) + '" y="' + (py + bh / 2) + '" font-size="14" fill="#64748b" text-anchor="middle">첫 응시 · ' + trend[0].pct + '%</text>';
   var xs = trend.map(function(_, i){ return px + bw * (i / (trend.length - 1)); });
-  s += '<polyline fill="none" stroke="#10b981" stroke-width="3" points="' + trend.map(function(t, i){ return xs[i] + ',' + (py + bh - (t.pct / 100) * bh); }).join(' ') + '"/>';
-  trend.forEach(function(t, i){ var y = py + bh - (t.pct / 100) * bh; var last = i === trend.length - 1; s += '<circle cx="' + xs[i] + '" cy="' + y + '" r="' + (last ? 6 : 4) + '" fill="' + (last ? '#047857' : '#10b981') + '"/><text x="' + xs[i] + '" y="' + (y - 10) + '" font-size="12" font-weight="700" fill="#065f46" text-anchor="middle">' + Math.round(t.pct) + '</text><text x="' + xs[i] + '" y="' + (H - 6) + '" font-size="11" fill="#64748b" text-anchor="middle">' + krEsc(t.label) + '</text>'; });
+  s += '<polyline fill="none" stroke="' + C.acc + '" stroke-width="3" points="' + trend.map(function(t, i){ return xs[i] + ',' + (py + bh - (t.pct / 100) * bh); }).join(' ') + '"/>';
+  trend.forEach(function(t, i){ var y = py + bh - (t.pct / 100) * bh; var last = i === trend.length - 1; s += '<circle cx="' + xs[i] + '" cy="' + y + '" r="' + (last ? 6 : 4) + '" fill="' + (last ? C.dark : C.acc) + '"/><text x="' + xs[i] + '" y="' + (y - 10) + '" font-size="12" font-weight="700" fill="' + C.main + '" text-anchor="middle">' + Math.round(t.pct) + '</text><text x="' + xs[i] + '" y="' + (H - 6) + '" font-size="11" fill="#64748b" text-anchor="middle">' + krEsc(t.label) + '</text>'; });
   return s;
 }
 function krRenderHtml(R){
   krEnsureCss();
   var e = krEsc, cur = R.cur, pctOf = function(x){ return x && x.tot ? Math.round(x.got / x.tot * 100) : 0; };
+  /* [1/1] 과목 분기: 영어(R.subj==='english')는 파란 테마·6영역·유형 라벨·듣기 만점 가정(시안 reports/ko_report_mockup/en_mockup.html). 국어는 기존 그대로 */
+  var en = R.subj === 'english', SUBJ = en ? '영어' : '국어';
+  var C = en ? { main: '#1e3a8a', acc: '#3b82f6', dark: '#1d4ed8' } : { main: '#065f46', acc: '#10b981', dark: '#047857' };
   var d = new Date(R.exam.date + 'T00:00:00'), md = isNaN(d) ? R.exam.date : ((d.getMonth() + 1) + '/' + d.getDate());
   var correct = cur.items.filter(function(i){ return i.is_correct; }).length;
   var deltaTxt = R.delta ? ('<b>' + (R.delta.v > 0 ? '▲ ' : R.delta.v < 0 ? '▼ ' : '') + Math.abs(R.delta.v) + R.delta.unit + '</b>') : '<b>첫 응시</b>';
   var n3 = R.kp.t3 - R.kp.c3;
-  var band = R.exam.round + ' 국어 <b>' + cur.total + '점 만점에 ' + cur.score + '점(' + cur.pct + '%)</b>, ' + (R.delta ? ('지난 회차보다 ' + deltaTxt + ' 입니다. ') : '이번이 첫 응시입니다. ') + (R.lowArea ? ('<b>' + e(R.lowArea) + '</b> 영역 득점률이 가장 낮고, ') : '') + '3점 문항 ' + n3 + '개를 놓쳤습니다.';
-  var setsHtml = cur.sets.map(function(s){ var p = pctOf(s); return '<tr><td>' + e(s.range) + '</td><td><span class="pill ' + krAreaCls(s.area) + '">' + e(s.area) + '</span></td><td class="l">' + s.qs.map(function(q){ return '<span class="ox ' + (q.ok ? 'o' : 'x') + '">' + q.no + '</span>'; }).join('') + '</td><td>' + s.got + ' / ' + s.tot + '</td><td' + (p < 60 ? ' style="color:#dc2626;font-weight:700"' : '') + '>' + p + '%</td></tr>'; }).join('');
-  var areaKeys = ['독서', '문학', '화법과 작문', '언어와 매체'].filter(function(a){ return cur.areas[a] && cur.areas[a].tot; }).concat(Object.keys(cur.areas).filter(function(a){ return ['독서', '문학', '화법과 작문', '언어와 매체'].indexOf(a) < 0 && cur.areas[a].tot; }));
-  var bars = areaKeys.map(function(a){ var x = cur.areas[a], p = pctOf(x), avg = R.areaAvg[a]; return '<div class="bar"><div class="n">' + e(krShort(a)) + '</div><div class="tr"><div class="tk"><i style="width:' + p + '%;background:#10b981"></i></div><div class="tk"><i style="width:' + (avg != null ? avg : 0) + '%;background:#cbd5e1"></i></div></div><div class="v"><b style="color:#065f46;font-size:18px">' + p + '%</b> (' + x.got + '/' + x.tot + ')<br>' + (avg != null ? ('최근 5회 평균 ' + avg + '%') : '이전 기록 없음') + '</div></div>'; }).join('');
-  var kpis = '<div class="kpis"><div><div class="k">2점 문항</div><div class="n">' + R.kp.c2 + ' / ' + R.kp.t2 + ' <small>정답</small></div></div><div><div class="k">3점 문항</div><div class="n">' + R.kp.c3 + ' / ' + R.kp.t3 + ' <small>정답</small></div></div><div><div class="k">지난 회차 대비</div><div class="n" style="color:' + (R.delta && R.delta.v < 0 ? '#dc2626' : '#065f46') + '">' + (R.delta ? ((R.delta.v > 0 ? '▲ ' : R.delta.v < 0 ? '▼ ' : '') + Math.abs(R.delta.v) + R.delta.unit) : '첫 응시') + '</div></div></div>';
+  var band = R.exam.round + ' ' + SUBJ + ' <b>' + cur.total + '점 만점에 ' + cur.score + '점' + (en ? '</b>(듣기 ' + cur.lb + '점 만점 가정), ' : '(' + cur.pct + '%)</b>, ') + (R.delta ? ('지난 회차보다 ' + deltaTxt + ' 입니다. ') : '이번이 첫 응시입니다. ') + (R.lowArea ? ('<b>' + e(R.lowArea) + '</b> 영역 득점률이 가장 낮고, ') : '') + '3점 문항 ' + n3 + '개를 놓쳤습니다.';
+  var oxHtml = function(q){ var ox = '<span class="ox ' + (q.ok ? 'o' : 'x') + '">' + q.no + '</span>'; return en ? ('<span class="ox-w">' + ox + '<small>' + e(q.type || '') + '</small></span>') : ox; };
+  var setsHtml = cur.sets.map(function(s){ var p = pctOf(s); return '<tr><td>' + e(s.range) + '</td><td><span class="pill ' + krAreaCls(s.area) + '">' + e(s.area) + '</span></td><td class="l">' + s.qs.map(oxHtml).join('') + '</td><td>' + s.got + ' / ' + s.tot + '</td><td' + (p < 60 ? ' style="color:#dc2626;font-weight:700"' : '') + '>' + p + '%</td></tr>'; }).join('');
+  var pref = en ? KR_EN_GROUPS.map(function(g){ return g.area; }) : ['독서', '문학', '화법과 작문', '언어와 매체'];
+  var areaKeys = pref.filter(function(a){ return cur.areas[a] && cur.areas[a].tot; }).concat(Object.keys(cur.areas).filter(function(a){ return pref.indexOf(a) < 0 && cur.areas[a].tot; }));
+  var bars = areaKeys.map(function(a){ var x = cur.areas[a], p = pctOf(x), avg = R.areaAvg[a]; return '<div class="bar"><div class="n">' + e(krShort(a)) + '</div><div class="tr"><div class="tk"><i style="width:' + p + '%;background:' + C.acc + '"></i></div><div class="tk"><i style="width:' + (avg != null ? avg : 0) + '%;background:#cbd5e1"></i></div></div><div class="v"><b style="color:' + C.main + ';font-size:' + (en ? 16 : 18) + 'px">' + p + '%</b> (' + x.got + '/' + x.tot + ')<br>' + (avg != null ? ('최근 5회 평균 ' + avg + '%') : '이전 기록 없음') + '</div></div>'; }).join('');
+  var kpis = '<div class="kpis"><div><div class="k">2점 문항</div><div class="n">' + R.kp.c2 + ' / ' + R.kp.t2 + ' <small>정답</small></div></div><div><div class="k">3점 문항</div><div class="n">' + R.kp.c3 + ' / ' + R.kp.t3 + ' <small>정답</small></div></div><div><div class="k">지난 회차 대비</div><div class="n" style="color:' + (R.delta && R.delta.v < 0 ? '#dc2626' : C.main) + '">' + (R.delta ? ((R.delta.v > 0 ? '▲ ' : R.delta.v < 0 ? '▼ ' : '') + Math.abs(R.delta.v) + R.delta.unit) : '첫 응시') + '</div></div></div>';
   var KR_LOST_MAX = 12, more = Math.max(0, R.wrong.length - KR_LOST_MAX);
-  var lost = R.wrong.length ? ('<div class="lost">' + R.wrong.slice(0, KR_LOST_MAX).map(function(q){ return '<div><div class="q">' + q.no + '번<small>' + q.pts + '점</small></div><div class="d">' + e(krShort(q.set.area)) + ' ' + e(q.set.range) + '</div></div>'; }).join('') + '</div>' + (more ? ('<div style="margin-top:8px;font-size:16px;color:#991b1b;text-align:right">외 ' + more + '문항 오답 (' + R.wrong.slice(KR_LOST_MAX).map(function(q){ return q.no; }).join(', ') + '번)</div>') : '')) : '<div style="padding:18px;text-align:center;color:#047857;font-size:18px;font-weight:700">오답 없음 · 전 문항 정답</div>';
+  var lostD = function(q){ return en ? e(q.type || q.set.area) : (e(krShort(q.set.area)) + ' ' + e(q.set.range)); };
+  var lost = R.wrong.length ? ('<div class="lost">' + R.wrong.slice(0, KR_LOST_MAX).map(function(q){ return '<div><div class="q">' + q.no + '번<small>' + q.pts + '점</small></div><div class="d">' + lostD(q) + '</div></div>'; }).join('') + '</div>' + (more ? ('<div style="margin-top:8px;font-size:16px;color:#991b1b;text-align:right">외 ' + more + '문항 오답 (' + R.wrong.slice(KR_LOST_MAX).map(function(q){ return q.no; }).join(', ') + '번)</div>') : '')) : '<div style="padding:18px;text-align:center;color:' + C.dark + ';font-size:18px;font-weight:700">오답 없음 · 전 문항 정답</div>';
   var sum = R.wrong.length ? ('<div class="sum">잃은 점수 <b style="color:#dc2626">' + R.lost + '점</b>' + (R.worstArea ? (' 중 <b>' + R.lostBy[R.worstArea] + '점이 ' + e(R.worstArea) + '</b>') : '') + (n3 ? (' · 3점 문항 ' + n3 + '개에서 ' + (n3 * 3) + '점') : '') + '</div>') : '';
-  return '<div class="kr-sheet"><div class="topbar"></div><div class="wrap">'
-    + '<div class="head"><div class="brand"><div class="en">KOREAN</div><div class="ko">국어<br>리포트</div><div class="ac">BESTIAN MATH ACADEMY</div></div>'
+  var infoMid = en ? ('<div><b>범위</b>' + e(R.exam.range || '독해') + '</div>') : ('<div><b>선택</b>' + e(R.exam.elective || '없음') + '</div>');
+  var scoreSub = en ? ('독해 ' + cur.reading.correct + '/' + cur.reading.n + ' · 듣기 ' + cur.lb + '점 가정') : ('맞은 문항 ' + correct + ' / ' + R.exam.qcount);
+  return '<div class="kr-sheet' + (en ? ' en' : '') + '"><div class="topbar"></div><div class="wrap">'
+    + '<div class="head"><div class="brand"><div class="en">' + (en ? 'ENGLISH' : 'KOREAN') + '</div><div class="ko">' + SUBJ + '<br>리포트</div><div class="ac">BESTIAN MATH ACADEMY</div></div>'
     + '<div class="info"><div><b>이름</b>' + e(R.u.name) + '</div><div><b>학교</b>' + e((R.u.school || '') + (R.u.grade ? ' ' + String(R.u.grade).replace(/학년$/, '') + '학년' : '')) + '</div>'
-    + '<div><b>회차</b>' + e(R.exam.round) + ' (' + e(md) + ')</div><div><b>선택</b>' + e(R.exam.elective || '없음') + '</div>'
+    + '<div><b>회차</b>' + e(R.exam.round) + ' (' + e(md) + ')</div>' + infoMid
     + '<div style="grid-column:1/-1"><b>문항</b>' + R.exam.qcount + '문항' + (R.exam.duration ? ' · ' + R.exam.duration + '분' : '') + '</div></div>'   /* [1/1] 담당 칸 제거(사용자 결정), 문항은 한 줄 통으로 */
-    + '<div class="score"><div class="lb">점수</div><div class="v">' + cur.score + '<small> /' + cur.total + '</small></div><div class="sub">맞은 문항 ' + correct + ' / ' + R.exam.qcount + '</div></div>'
-    + '<div class="trend"><div class="ttl" style="white-space:nowrap"><i></i>나의 점수 추이 <small>최근 5회 · %</small></div><svg width="278" height="138">' + krTrendSvg(R.trend) + '</svg></div></div>'
+    + '<div class="score"><div class="lb">점수</div><div class="v">' + cur.score + '<small> /' + cur.total + '</small></div><div class="sub">' + scoreSub + '</div></div>'
+    + '<div class="trend"><div class="ttl" style="white-space:nowrap"><i></i>나의 점수 추이 <small>최근 5회 · %</small></div><svg width="278" height="138">' + krTrendSvg(R.trend, C) + '</svg></div></div>'
     + '<div class="band">' + band + '</div>'
-    + '<div class="row"><div class="card fill" style="flex:0 0 60%"><div class="ttl"><i></i>지문별 결과 <small>' + cur.sets.length + '세트</small></div><table><tr><th style="width:70px">범위</th><th style="width:120px">영역</th><th>문항 결과</th><th style="width:80px">득점</th><th style="width:70px">득점률</th></tr>' + setsHtml + '</table></div>'
-    + '<div class="card spread" style="flex:1"><div><div class="ttl"><i></i>영역별 득점률</div>' + bars + '<div class="legend"><span><em style="background:#10b981"></em>이번 회차</span><span><em style="background:#cbd5e1"></em>내 최근 5회 평균</span></div>' + kpis + '</div>'
+    + '<div class="row"><div class="card fill" style="flex:0 0 60%"><div class="ttl"><i></i>' + (en ? '유형별 결과 <small>독해 ' + cur.sets.length + '개 영역</small>' : '지문별 결과 <small>' + cur.sets.length + '세트</small>') + '</div><table><tr><th style="width:70px">범위</th><th style="width:' + (en ? 150 : 120) + 'px">영역</th><th>문항 결과</th><th style="width:80px">득점</th><th style="width:70px">득점률</th></tr>' + setsHtml + '</table></div>'
+    + '<div class="card spread" style="flex:1"><div><div class="ttl"><i></i>영역별 득점률</div>' + bars + '<div class="legend"><span><em style="background:' + C.acc + '"></em>이번 회차</span><span><em style="background:#cbd5e1"></em>내 최근 5회 평균</span></div>' + kpis + '</div>'
     + '<div><div class="ttl" style="margin-top:16px"><i></i>오답 집중 <small>배점 높은 순</small></div>' + lost + sum + '</div></div></div>'
     + '<div class="card" style="margin-top:16px"><div class="ttl"><i></i>분석 내용</div><div class="cmt">' + e(R.comment || '') + '</div></div>'
-    + '<div class="foot">베스티안수학학원 · 국어 모의고사 개인 리포트 · 정답과 해설은 수업에서 확인합니다</div></div></div>';
+    + '<div class="foot">베스티안수학학원 · ' + SUBJ + ' 모의고사 개인 리포트 · 정답과 해설은 수업에서 확인합니다</div></div></div>';
 }
 /* ── 명단 ── */
 function krRenderList(){
@@ -35522,7 +35613,7 @@ function krRowCells(r, i){
 function krRenderRow(r){ var i = _kr.rows.indexOf(r); var tr = document.getElementById('kr-row-' + i); if (tr) tr.innerHTML = krRowCells(r, i); else krRenderList(); }
 function krView(i){
   var r = _kr.rows[i]; if (!r || !r.html) return;
-  var m = document.getElementById('kr-view-modal'); document.getElementById('kr-view-title').textContent = r.name + ' · ' + krRoundLabel(_kr.date) + ' 국어 리포트';
+  var m = document.getElementById('kr-view-modal'); document.getElementById('kr-view-title').textContent = r.name + ' · ' + krRoundLabel(_kr.date) + ' ' + krSubjName() + ' 리포트';
   var body = document.getElementById('kr-view-body'); body.innerHTML = r.html;
   var sheet = body.firstChild; var w = Math.min(1400, window.innerWidth * 0.9), k = w / 1400;
   sheet.style.transform = 'scale(' + k + ')'; sheet.style.transformOrigin = 'top left';
@@ -35543,7 +35634,7 @@ async function krCopy(i, btn){
     div.innerHTML = r.html;
     try {
       var canvas = await html2canvas(div, { backgroundColor: '#fff', scale: 1.5, useCORS: true, logging: false, width: 1400, height: div.scrollHeight });
-      var res = await shareOrCopyCanvas(canvas, r.name + '_' + _kr.date + '_국어리포트.png');
+      var res = await shareOrCopyCanvas(canvas, r.name + '_' + _kr.date + '_' + krSubjName() + '리포트.png');
       if (res && res.method === 'download') alert('클립보드 복사가 안 되는 환경이라 이미지를 파일로 저장했습니다.');
       if (btn){ btn.innerHTML = '✅ 복사됨'; btn.style.background = '#16a34a'; btn.style.color = '#fff'; setTimeout(function(){ btn.innerHTML = old; btn.style.background = '#f0fdf4'; btn.style.color = '#15803d'; }, 2000); }
     } finally { div.innerHTML = ''; }
