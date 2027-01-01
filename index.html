@@ -3917,14 +3917,15 @@
         </div>
         <div id="kr-ko">   <!-- [1/1] 국어·영어 공용 UI: 탭이 _kr.subj 만 바꾸고 회차 목록을 다시 읽는다 -->
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
-            <select id="kr-date" onchange="krOnDate()" style="padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;min-width:220px;background:#fff"><option value="">회차를 선택하세요</option></select>
-            <label style="display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:#475569;cursor:pointer;white-space:nowrap" title="평소에는 제출이 있는 회차만 보입니다"><input type="checkbox" id="kr-all" onchange="krRenderSessions()"> 전체 회차 보기</label>   <!-- [1/1] 회차 드롭다운 정리: 기본은 제출 있는 회차만 -->
+            <div id="kr-pick-wrap" style="position:relative;display:inline-block">   <!-- [1/1] 회차 선택: 연도 → 학년 → 월 아코디언+체크박스, 날짜로 찾기(사용자 요청) -->
+              <button id="kr-pick-btn" type="button" onclick="krPickToggle()" style="padding:8px 12px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;min-width:300px;text-align:left;background:#fff;cursor:pointer;display:inline-flex;justify-content:space-between;gap:10px;align-items:center"><span id="kr-pick-txt" style="color:#64748b">회차를 선택하세요</span><span style="color:#94a3b8">▾</span></button>
+              <div id="kr-pick" style="display:none;position:absolute;top:calc(100% + 4px);left:0;z-index:60;width:440px;max-height:460px;overflow:auto;background:#fff;border:1.5px solid var(--border);border-radius:10px;box-shadow:0 10px 28px rgba(0,0,0,.14);padding:10px 12px"></div>
+            </div>
             <button id="kr-gen-btn" onclick="krGenerateAll(false)" disabled style="padding:8px 14px;border:none;border-radius:8px;background:#15803d;color:#fff;font-size:13px;font-weight:700;cursor:pointer">⚡ 미생성 분석표 생성</button>
             <button id="kr-regen-btn" onclick="krGenerateAll(true)" disabled style="padding:8px 14px;border:1.5px solid #15803d;border-radius:8px;background:#fff;color:#15803d;font-size:13px;font-weight:700;cursor:pointer">↻ 전체 재생성</button>
             <button id="kr-stop-btn" onclick="krStop()" style="display:none;padding:8px 14px;border:1.5px solid #dc2626;border-radius:8px;background:#fff;color:#dc2626;font-size:13px;font-weight:700;cursor:pointer">■ 중단</button>
             <span id="kr-info" style="font-size:12.5px;color:#64748b"></span>
           </div>
-          <div id="kr-exams" style="display:none;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px"></div>   <!-- [1/1] 시험지(학년) 칩: 체크된 시험지만 명단·생성 대상 -->
           <div id="kr-progress" style="display:none;margin-bottom:10px"><div style="height:8px;background:#e2e8f0;border-radius:4px;overflow:hidden"><i id="kr-progress-bar" style="display:block;height:100%;width:0;background:#15803d;transition:width .2s"></i></div><div id="kr-progress-txt" style="font-size:12px;color:#475569;margin-top:4px"></div></div>
           <div id="kr-list"><div style="padding:30px;text-align:center;color:#94a3b8;font-size:13px">회차를 선택하면 제출 학생 명단이 여기에 생깁니다.</div></div>
         </div>
@@ -36222,7 +36223,7 @@ async function tcEumCheck(){
    데이터: ko_exam_list(날짜) → ko_sub_list(시험지별 제출자) → ko_get_result + ko_exam_get(세트, 시험지당 1회 캐시) + ko_list_for_student(과거 회차) — SQL 추가 없음
    생성 문장은 저장하지 않는다(메모리). 저장·선생님 수정은 추후 논의. 영어 탭은 자리만. ══ */
 var _kr = { subj:'korean', sessions:[], date:'', exams:[], rows:[], examCache:{}, resCache:{}, roundsCache:{}, teacherCache:{}, running:false, cancel:false, cssReady:false,
-            sel:{}, saved:{}, gradeFilter:'' };   /* [1/1] sel: 시험지 체크, saved: 저장된 리포트(sid|exam_id), gradeFilter: 명단 학년 필터 */
+            sel:{}, saved:{}, catalog:[], open:{}, showAll:false };   /* [1/1] sel: 시험지 체크, saved: 저장된 리포트(sid|exam_id), catalog: 과목의 시험지 원본, open: 아코디언 펼침, showAll: 제출 없는 회차도 */
 var KR_BAN_EN = ['내 평균','꾸준','좋습니다','아쉽','우수','노력','안정적','훌륭','비판','하겠습니다','퍼센트','프로','오답 2개 이상 영역','가장 낮은 영역은'];   /* [1/1] 영어는 영역 이름에 '추론·어휘'가 들어가므로 빼고, '유형' 언급은 허용 */
 var KR_BAN = ['최저득점률지문','내 평균','꾸준','좋습니다','아쉽','우수','노력','안정적','훌륭','유형','추론','비판','어휘','하겠습니다'];
 function krEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -36253,8 +36254,8 @@ function krTab(t){
   var changed = _kr.subj !== t; _kr.subj = t;
   ['korean','english'].forEach(function(k){ var b = document.getElementById('kr-tab-' + k); if (!b) return; var on = k === t, col = k === 'english' ? '#1d4ed8' : '#15803d'; b.style.background = on ? col : '#fff'; b.style.color = on ? '#fff' : 'var(--text-sub)'; b.style.borderColor = on ? col : 'var(--border)'; });
   if (changed){   /* [1/1] 영어 탭: 같은 화면을 쓰고 회차 목록만 과목에 맞게 다시 읽는다(시안 reports/ko_report_mockup/en_mockup.html) */
-    _kr.rows = []; _kr.exams = []; _kr.date = ''; _kr.sel = {}; _kr.saved = {}; _kr.gradeFilter = '';
-    var ch = document.getElementById('kr-exams'); if (ch){ ch.style.display = 'none'; ch.innerHTML = ''; }
+    _kr.rows = []; _kr.exams = []; _kr.date = ''; _kr.sel = {}; _kr.saved = {}; _kr.open = {};
+    krPickClose(); krPickLabel();
     var info = document.getElementById('kr-info'); if (info) info.textContent = '';
     var g = document.getElementById('kr-gen-btn'), rg = document.getElementById('kr-regen-btn'); if (g) g.disabled = true; if (rg) rg.disabled = true;
     var p = document.getElementById('kr-progress'); if (p) p.style.display = 'none';
@@ -36264,12 +36265,12 @@ function krTab(t){
 /* 회차 목록: 시험지 카탈로그(ko_admin_catalog — bety-admin 📚 모의고사 관리와 같은 출처)를 과목별 session_date 로 묶는다.
    12/23 카탈로그 전환 뒤 국어·영어는 weekend_sessions 회차 행을 만들지 않으므로 옛 조회(program=korean)는 늘 비어 있었다 (2026-12-30) */
 async function krLoadSessions(){
-  var sel = document.getElementById('kr-date'); if (!sel) return;
+  if (!document.getElementById('kr-pick')) return;
   try {
     var d = await krRpc('ko_admin_catalog', { p_actor_id: krActor() });
     var by = {};
-    (d.exams || []).forEach(function(e){
-      if ((e.subject || 'korean') !== _kr.subj || !e.session_date) return;
+    _kr.catalog = (d.exams || []).filter(function(e){ return (e.subject || 'korean') === _kr.subj && e.session_date; });
+    _kr.catalog.forEach(function(e){
       var g = by[e.session_date] || (by[e.session_date] = { session_date: e.session_date, titles: [], exams: 0, submits: 0, published: 0 });
       g.exams++; g.submits += (+e.submit_cnt || 0); if (e.opens_at) g.published++;
       var t = String(e.title || '').replace(/\s*(국어|영어)(\s.*)?$/, '').trim();
@@ -36277,7 +36278,7 @@ async function krLoadSessions(){
     });
     /* [1/1] 묶음 제목 압축: '2026 10월 고1 학평(경기) / 2026 10월 고2 학평(경기) / 2026 10월 고3 학평(서울)' → '10월 학평(경기)·학평(서울) 고1·2·3' (제목 꼴이 다르면 원문 그대로 이어 붙임) */
     _kr.sessions = Object.keys(by).sort().reverse().map(function(k){ var g = by[k]; g.title = krSessionTitle(g); return g; });
-    krRenderSessions();
+    krRenderPicker();
   } catch(e){ console.error('[국어 리포트 회차]', e); document.getElementById('kr-info').textContent = '회차를 불러오지 못했습니다: ' + (e.message || e); }
 }
 function krSessionTitle(g){
@@ -36295,22 +36296,96 @@ function krSessionTitle(g){
   var grTxt = nums.length ? (lv + nums.join('·')) : '';
   return mon + '월 ' + kinds.join('·') + (grTxt ? ' ' + grTxt : '');
 }
-/* 드롭다운: 기본은 제출 있는 회차만(없으면 전부), [전체 회차 보기] 체크면 전부. 연도별 optgroup, 현재 고른 회차는 항상 남긴다 */
-function krRenderSessions(){
-  var sel = document.getElementById('kr-date'); if (!sel) return;
-  var all = !!(document.getElementById('kr-all') || {}).checked;
-  var list = _kr.sessions.filter(function(x){ return all || x.submits > 0 || x.session_date === _kr.date; });
-  if (!list.length) list = _kr.sessions;
-  var years = {}; list.forEach(function(x){ var y = String(x.session_date).slice(0, 4); (years[y] = years[y] || []).push(x); });
-  sel.innerHTML = '<option value="">회차를 선택하세요' + (all || list.length === _kr.sessions.length ? '' : ' (제출 있는 회차 ' + list.length + '개)') + '</option>'
-    + Object.keys(years).sort().reverse().map(function(y){
-      return '<optgroup label="' + y + '년">' + years[y].map(function(x){
-        var md = String(x.session_date).slice(5).replace('-', '/');
-        return '<option value="' + krEsc(x.session_date) + '">' + krEsc(md + ' · ' + x.title + ' · 시험지 ' + x.exams + '장' + (x.submits ? (' · 제출 ' + x.submits + '명') : ' · 제출 없음') + (x.published ? '' : ' · 미발행')) + '</option>';
-      }).join('') + '</optgroup>';
-    }).join('');
-  var hint = document.getElementById('kr-all'); if (hint && hint.parentNode) hint.parentNode.title = '전체 ' + _kr.sessions.length + '개 회차 중 ' + list.length + '개 표시';
-  if (_kr.date) sel.value = _kr.date;
+/* [1/1] 회차 선택 패널: 연도 → 학년 → 월(회차) 아코디언. 잎 하나 = 그 날짜·학년의 시험지 묶음(체크박스).
+   같은 날짜 안에서는 학년을 여러 개 체크할 수 있고(명단·생성 대상), 다른 날짜의 잎을 체크하면 그 날짜로 옮겨 간다(리포트는 회차 단위).
+   기본은 제출 있는 회차만 보이고 [제출 없는 회차도] 를 켜면 전부. 날짜 칸으로 그 날짜 이전 가장 가까운 회차를 찾아 연다 */
+function krGradeKey(e){ return e.grade ? String(e.grade) : (e.school_level === 'middle' ? 'm' : '0'); }
+function krGradeName(k){ return k === 'm' ? '중등' : k === '0' ? '학년 미지정' : '고' + k; }
+function krTree(){
+  var leaves = {};
+  _kr.catalog.forEach(function(e){
+    if (!(+e.question_count)) return;
+    var gk = krGradeKey(e), key = e.session_date + '|' + gk;
+    var L = leaves[key] || (leaves[key] = { date: e.session_date, gk: gk, ids: [], titles: [], submits: 0, published: 0 });
+    L.ids.push(e.id); L.submits += (+e.submit_cnt || 0); if (e.opens_at) L.published++;
+    var t = String(e.title || '').replace(/\s*(국어|영어)(\s.*)?$/, '').trim(); if (t && L.titles.indexOf(t) < 0) L.titles.push(t);
+  });
+  var tree = {};
+  Object.keys(leaves).forEach(function(k){
+    var L = leaves[k];
+    if (!_kr.showAll && !L.submits && L.date !== _kr.date) return;
+    L.label = krSessionTitle({ titles: L.titles, session_date: L.date }).replace(/\s(고|중|초)[\d·]+$/, '');
+    var y = L.date.slice(0, 4); var Y = tree[y] || (tree[y] = {}); (Y[L.gk] = Y[L.gk] || []).push(L);
+  });
+  if (!Object.keys(tree).length && !_kr.showAll && Object.keys(leaves).length){ _kr.showAll = true; return krTree(); }
+  Object.keys(tree).forEach(function(y){ Object.keys(tree[y]).forEach(function(g){ tree[y][g].sort(function(a, b){ return b.date.localeCompare(a.date); }); }); });
+  return tree;
+}
+function krLeafOn(L){ return L.date === _kr.date && L.ids.every(function(id){ return _kr.sel[id]; }); }
+function krRenderPicker(){
+  var box = document.getElementById('kr-pick'); if (!box) return;
+  var tree = krTree(), years = Object.keys(tree).sort().reverse();
+  if (!Object.keys(_kr.open).length){ var y0 = _kr.date ? _kr.date.slice(0, 4) : years[0]; if (y0){ _kr.open['y' + y0] = true; Object.keys(tree[y0] || {}).forEach(function(g){ _kr.open['g' + y0 + g] = true; }); } }
+  var today = _localYMD ? _localYMD(new Date()) : new Date().toISOString().slice(0, 10);
+  var h = '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid #f1f5f9">'
+    + '<span style="font-size:12.5px;color:#64748b">날짜로 찾기</span><input type="date" id="kr-find" max="' + today + '" onchange="krFindDate(this.value)" style="padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;font-size:12.5px">'
+    + '<label style="display:inline-flex;align-items:center;gap:4px;font-size:12.5px;color:#475569;cursor:pointer;margin-left:auto"><input type="checkbox" ' + (_kr.showAll ? 'checked' : '') + ' onchange="_kr.showAll=this.checked;krRenderPicker()" style="margin:0"> 제출 없는 회차도</label></div>';
+  if (!years.length) h += '<div style="padding:14px;text-align:center;color:#94a3b8;font-size:13px">등록된 ' + krSubjName() + ' 시험지가 없습니다.</div>';
+  years.forEach(function(y){
+    var Y = tree[y], yo = !!_kr.open['y' + y], gks = Object.keys(Y).sort(), cnt = gks.reduce(function(a, g){ return a + Y[g].length; }, 0), sub = gks.reduce(function(a, g){ return a + Y[g].reduce(function(p, L){ return p + L.submits; }, 0); }, 0);
+    h += '<div style="margin:2px 0"><button type="button" onclick="krOpenToggle(\'y' + y + '\')" style="width:100%;text-align:left;padding:7px 8px;border:none;border-radius:8px;background:' + (yo ? '#f1f5f9' : '#fff') + ';font-size:13.5px;font-weight:700;color:#1e293b;cursor:pointer;display:flex;gap:8px;align-items:center"><span style="color:#94a3b8;width:12px">' + (yo ? '▾' : '▸') + '</span>' + y + '년 <small style="font-weight:500;color:#64748b">회차 ' + cnt + (sub ? ' · 제출 ' + sub + '명' : '') + '</small></button>';
+    if (yo) gks.forEach(function(g){
+      var go = !!_kr.open['g' + y + g], Ls = Y[g], gs = Ls.reduce(function(p, L){ return p + L.submits; }, 0);
+      h += '<div style="margin-left:14px"><button type="button" onclick="krOpenToggle(\'g' + y + g + '\')" style="width:100%;text-align:left;padding:6px 8px;border:none;border-radius:8px;background:#fff;font-size:13px;font-weight:700;color:#334155;cursor:pointer;display:flex;gap:8px;align-items:center"><span style="color:#94a3b8;width:12px">' + (go ? '▾' : '▸') + '</span>' + krGradeName(g) + ' <small style="font-weight:500;color:#64748b">' + Ls.length + '개' + (gs ? ' · 제출 ' + gs + '명' : '') + '</small></button>';
+      if (go) Ls.forEach(function(L){
+        var on = krLeafOn(L), zero = !L.submits;
+        h += '<label style="display:flex;align-items:center;gap:8px;margin-left:22px;padding:5px 8px;border-radius:8px;font-size:13px;cursor:pointer;background:' + (on ? '#f0fdf4' : 'transparent') + ';color:' + (zero ? '#94a3b8' : '#1e293b') + '" title="' + krEsc(L.titles.join(' / ')) + '">'
+          + '<input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="krLeafToggle(\'' + L.date + '\', \'' + L.ids.join(',') + '\', this.checked)" style="margin:0">'
+          + '<span style="flex:1"><b style="font-weight:' + (on ? 700 : 600) + '">' + krEsc(L.label) + '</b> <small style="color:#64748b">· 시험지 ' + L.ids.length + '장 · ' + (L.submits ? '제출 ' + L.submits + '명' : '제출 없음') + (L.published ? '' : ' · 미발행') + '</small></span></label>';
+      });
+      h += '</div>';
+    });
+    h += '</div>';
+  });
+  box.innerHTML = h;
+  krPickLabel();
+}
+function krOpenToggle(k){ _kr.open[k] = !_kr.open[k]; krRenderPicker(); }
+function krPickToggle(){ var p = document.getElementById('kr-pick'); if (!p) return; if (p.style.display === 'none'){ krRenderPicker(); p.style.display = ''; } else p.style.display = 'none'; }
+function krPickClose(){ var p = document.getElementById('kr-pick'); if (p) p.style.display = 'none'; }
+document.addEventListener('click', function(ev){ var w = document.getElementById('kr-pick-wrap'); if (w && !w.contains(ev.target)) krPickClose(); });
+function krPickLabel(){
+  var t = document.getElementById('kr-pick-txt'); if (!t) return;
+  if (!_kr.date){ t.textContent = '회차를 선택하세요'; t.style.color = '#64748b'; return; }
+  var gks = [], n = 0; _kr.exams.forEach(function(e){ if (_kr.sel[e.id]){ n++; var g = krGradeKey(e); if (gks.indexOf(g) < 0) gks.push(g); } });
+  gks.sort();
+  var lv = gks.filter(function(g){ return g !== 'm' && g !== '0'; }).map(function(g){ return g; });
+  var gTxt = (lv.length ? '고' + lv.join('·') : '') + (gks.indexOf('m') >= 0 ? (lv.length ? '·' : '') + '중등' : '') + (gks.indexOf('0') >= 0 ? (lv.length || gks.indexOf('m') >= 0 ? '·' : '') + '미지정' : '');
+  var sess = _kr.sessions.find(function(x){ return x.session_date === _kr.date; });
+  t.textContent = _kr.date.slice(0, 4) + '년 · ' + (gTxt || '시험지 없음') + ' · ' + (sess ? sess.title.replace(/\s(고|중|초)[\d·]+$/, '') : _kr.date) + (n ? ' · 시험지 ' + n + '장' : '');
+  t.style.color = '#1e293b';
+}
+async function krLeafToggle(date, idsCsv, on){
+  if (_kr.running){ krRenderPicker(); return; }
+  var ids = idsCsv.split(',');
+  if (date !== _kr.date){ if (!on){ krRenderPicker(); return; } await krOnDate(date, ids); }
+  else { ids.forEach(function(id){ _kr.sel[id] = !!on; }); krRenderList(); krUpdateButtons(); }
+  krRenderPicker();
+}
+/* 날짜 칸: 그 날짜 이전(포함) 가장 가까운 회차를 골라 펼친다 — 제출 있는 학년만(없으면 전부) */
+async function krFindDate(v){
+  if (!v) return;
+  var cands = _kr.sessions.filter(function(x){ return x.session_date <= v && (_kr.showAll || x.submits > 0); });
+  if (!cands.length) cands = _kr.sessions.filter(function(x){ return x.session_date <= v; });
+  if (!cands.length){ alert(v + ' 이전 회차가 없습니다.'); return; }
+  var d = cands[0].session_date, y = d.slice(0, 4);
+  Object.keys(_kr.open).forEach(function(k){ if (k.charAt(0) === 'y') _kr.open[k] = false; });
+  _kr.open['y' + y] = true;
+  var ex = _kr.catalog.filter(function(e){ return e.session_date === d && (+e.question_count); });
+  ex.forEach(function(e){ _kr.open['g' + y + krGradeKey(e)] = true; });
+  var withSub = ex.filter(function(e){ return +e.submit_cnt; });
+  await krOnDate(d, (withSub.length ? withSub : ex).map(function(e){ return e.id; }));
+  krRenderPicker();
 }
 /* [1/1] 리포트에 적는 회차 이름: 카탈로그 회차(round_no 없음)는 날짜 묶음 제목이 시험지 3~4개를 ' / '로 이어 길어져 정보 칸·띠 문장이 잘렸다
    → 학생이 본 시험지 제목에서 과목·선택과목 꼬리만 떼어 쓴다(예: '2026 9월 고1 학평(인천)'). round_no 회차는 기존 'N월 M회차' 그대로 */
@@ -36327,19 +36402,19 @@ function krRoundLabel(date, short){
   if (s && s.title && !short) return String(s.title);
   return short ? (isNaN(d) ? date : ((d.getMonth() + 1) + '/' + d.getDate())) : date;
 }
-async function krOnDate(){
-  var sel = document.getElementById('kr-date'); _kr.date = sel.value; _kr.rows = []; _kr.exams = []; _kr.sel = {}; _kr.saved = {}; _kr.gradeFilter = '';
-  var info = document.getElementById('kr-info'), gen = document.getElementById('kr-gen-btn'), regen = document.getElementById('kr-regen-btn'), chips = document.getElementById('kr-exams');
-  gen.disabled = true; regen.disabled = true; chips.style.display = 'none'; chips.innerHTML = ''; krRenderList();
+async function krOnDate(date, selIds){
+  _kr.date = date || ''; _kr.rows = []; _kr.exams = []; _kr.sel = {}; _kr.saved = {};
+  var info = document.getElementById('kr-info'), gen = document.getElementById('kr-gen-btn'), regen = document.getElementById('kr-regen-btn');
+  gen.disabled = true; regen.disabled = true; krRenderList(); krPickLabel();
   if (!_kr.date){ info.textContent = ''; return; }
   info.textContent = '시험지를 불러오는 중...';
   try {
     var exams = await krRpc('ko_exam_list', { p_actor_id: krActor(), p_session_date: _kr.date, p_subject: _kr.subj });
     _kr.exams = (exams || []).filter(function(e){ return e.question_count > 0; });
-    _kr.exams.forEach(function(e){ _kr.sel[e.id] = true; });
+    _kr.exams.forEach(function(e){ _kr.sel[e.id] = !selIds || selIds.indexOf(e.id) >= 0; });
     var n = _kr.exams.reduce(function(a, e){ return a + (+e.submit_cnt || 0); }, 0);
+    krPickLabel();
     if (!_kr.exams.length){ info.textContent = '이 날짜에 등록된 ' + krSubjName() + ' 시험지가 없습니다.'; return; }
-    krRenderExamChips();
     /* [1/1] 회차를 고르면 제출 명단과 저장된 리포트를 바로 불러온다 — 저장본이 있으면 생성 없이 👁·복사 가능 */
     info.textContent = '제출 명단을 불러오는 중...';
     await krLoadRows();
@@ -36347,20 +36422,9 @@ async function krOnDate(){
     krUpdateButtons();
   } catch(e){ info.textContent = '시험지 조회 실패: ' + (e.message || e); }
 }
-function krExamTag(e){ return (e.grade ? '고' + e.grade : (e.school_level === 'middle' ? '중등' : '학년 미지정')) + (_kr.subj === 'korean' && e.elective && e.elective !== '공통' ? ' ' + krShort(e.elective) : ''); }
-function krRenderExamChips(){
-  var box = document.getElementById('kr-exams'); if (!box) return;
-  box.style.display = 'flex';
-  box.innerHTML = '<span style="font-size:12.5px;color:#64748b;margin-right:2px">시험지</span>' + _kr.exams.map(function(e){
-    var on = !!_kr.sel[e.id], zero = !(+e.submit_cnt);
-    return '<label style="display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:999px;font-size:12.5px;cursor:pointer;border:1.5px solid ' + (on ? '#86efac' : 'var(--border)') + ';background:' + (on ? '#f0fdf4' : '#fff') + ';color:' + (zero ? '#94a3b8' : '#1e293b') + '" title="' + krEsc(e.title || '') + '">'
-      + '<input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="krToggleExam(\'' + e.id + '\', this.checked)" style="margin:0"> <b>' + krEsc(krExamTag(e)) + '</b> · 제출 ' + (+e.submit_cnt || 0) + '명</label>';
-  }).join('');
-}
-function krToggleExam(id, on){ if (_kr.running) return; _kr.sel[id] = !!on; krRenderExamChips(); krRenderList(); krUpdateButtons(); }
-function krGradeFilter(g){ _kr.gradeFilter = g; krRenderList(); krUpdateButtons(); }
+function krExamTag(e){ return krGradeName(krGradeKey(e)) + (_kr.subj === 'korean' && e.elective && e.elective !== '공통' ? ' ' + krShort(e.elective) : ''); }
 function krRowGrade(r){ return r.exam && r.exam.grade ? String(r.exam.grade) : ''; }
-function krVisibleRows(){ return _kr.rows.filter(function(r){ return _kr.sel[r.exam_id] && (!_kr.gradeFilter || krRowGrade(r) === _kr.gradeFilter); }); }
+function krVisibleRows(){ return _kr.rows.filter(function(r){ return !!_kr.sel[r.exam_id]; }); }
 function krUpdateButtons(){
   var gen = document.getElementById('kr-gen-btn'), regen = document.getElementById('kr-regen-btn'); if (!gen) return;
   var vis = krVisibleRows(), todo = vis.filter(function(r){ return r.status !== 'ok'; }).length;
@@ -36723,15 +36787,10 @@ function krRenderHtml(R){
 function krRenderList(){
   var box = document.getElementById('kr-list'); if (!box) return;
   if (!_kr.rows.length){ box.innerHTML = '<div style="padding:30px;text-align:center;color:#94a3b8;font-size:13px">' + (_kr.date ? (_kr.exams.length ? '이 회차에 제출한 학생이 없습니다.' : '회차를 불러오는 중입니다.') : '회차를 선택하면 제출 학생 명단이 여기에 생깁니다.') + '</div>'; return; }
-  /* [1/1] 학년 필터(시험지 학년 기준) — 행이 있는 학년만 버튼으로 */
-  var byG = {}; _kr.rows.forEach(function(r){ if (!_kr.sel[r.exam_id]) return; var g = krRowGrade(r); byG[g] = (byG[g] || 0) + 1; });
-  var gs = Object.keys(byG).sort(), all = Object.keys(byG).reduce(function(a, g){ return a + byG[g]; }, 0);
-  var btn = function(g, label, n){ var on = _kr.gradeFilter === g; return '<button onclick="krGradeFilter(\'' + g + '\')" style="padding:4px 10px;border-radius:999px;border:1.5px solid ' + (on ? '#15803d' : 'var(--border)') + ';background:' + (on ? '#15803d' : '#fff') + ';color:' + (on ? '#fff' : '#475569') + ';font-size:12px;font-weight:700;cursor:pointer">' + label + ' ' + n + '</button>'; };
-  var bar = gs.length > 1 ? ('<div style="display:flex;gap:6px;align-items:center;margin:0 0 8px"><span style="font-size:12.5px;color:#64748b">학년</span>' + btn('', '전체', all) + gs.map(function(g){ return btn(g, g ? '고' + g : '미지정', byG[g]); }).join('') + '</div>') : '';
   var vis = krVisibleRows();
-  box.innerHTML = bar + '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f8fafc;color:#475569">'
+  box.innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f8fafc;color:#475569">'
     + '<th style="padding:8px 6px;text-align:left">이름</th><th style="padding:8px 6px;text-align:left">학교·학년</th><th style="padding:8px 6px">담당</th><th style="padding:8px 6px">시험지</th><th style="padding:8px 6px">점수</th><th style="padding:8px 6px">득점률</th><th style="padding:8px 6px">상태</th><th style="padding:8px 6px">발송</th><th style="padding:8px 6px;min-width:190px">리포트</th></tr></thead><tbody>'
-    + (vis.length ? vis.map(function(r){ var i = _kr.rows.indexOf(r); return '<tr id="kr-row-' + i + '">' + krRowCells(r, i) + '</tr>'; }).join('') : '<tr><td colspan="9" style="padding:18px;text-align:center;color:#94a3b8">체크된 시험지·학년에 해당하는 학생이 없습니다.</td></tr>') + '</tbody></table>';
+    + (vis.length ? vis.map(function(r){ var i = _kr.rows.indexOf(r); return '<tr id="kr-row-' + i + '">' + krRowCells(r, i) + '</tr>'; }).join('') : '<tr><td colspan="9" style="padding:18px;text-align:center;color:#94a3b8">체크한 학년(시험지)에 제출한 학생이 없습니다.</td></tr>') + '</tbody></table>';
 }
 function krMd(ts){ if (!ts) return ''; var d = new Date(ts); return isNaN(d) ? '' : ((d.getMonth() + 1) + '/' + d.getDate()); }
 function krRowCells(r, i){
