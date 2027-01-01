@@ -3918,6 +3918,7 @@
         <div id="kr-ko">   <!-- [1/1] 국어·영어 공용 UI: 탭이 _kr.subj 만 바꾸고 회차 목록을 다시 읽는다 -->
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
             <select id="kr-date" onchange="krOnDate()" style="padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;min-width:220px;background:#fff"><option value="">회차를 선택하세요</option></select>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:#475569;cursor:pointer;white-space:nowrap" title="평소에는 제출이 있는 회차만 보입니다"><input type="checkbox" id="kr-all" onchange="krRenderSessions()"> 전체 회차 보기</label>   <!-- [1/1] 회차 드롭다운 정리: 기본은 제출 있는 회차만 -->
             <button id="kr-gen-btn" onclick="krGenerateAll(false)" disabled style="padding:8px 14px;border:none;border-radius:8px;background:#15803d;color:#fff;font-size:13px;font-weight:700;cursor:pointer">⚡ 제출 학생 분석표 일괄 생성</button>
             <button id="kr-regen-btn" onclick="krGenerateAll(true)" disabled style="padding:8px 14px;border:1.5px solid #15803d;border-radius:8px;background:#fff;color:#15803d;font-size:13px;font-weight:700;cursor:pointer">↻ 전체 재생성</button>
             <button id="kr-stop-btn" onclick="krStop()" style="display:none;padding:8px 14px;border:1.5px solid #dc2626;border-radius:8px;background:#fff;color:#dc2626;font-size:13px;font-weight:700;cursor:pointer">■ 중단</button>
@@ -36271,13 +36272,42 @@ async function krLoadSessions(){
       var t = String(e.title || '').replace(/\s*(국어|영어)(\s.*)?$/, '').trim();
       if (t && g.titles.indexOf(t) < 0) g.titles.push(t);
     });
-    _kr.sessions = Object.keys(by).sort().reverse().map(function(k){ var g = by[k]; g.title = g.titles.join(' / '); return g; });
-    sel.innerHTML = '<option value="">회차를 선택하세요</option>' + _kr.sessions.map(function(s){
-      return '<option value="' + krEsc(s.session_date) + '">' + krEsc(s.session_date + (s.title ? ('  ·  ' + s.title) : '') + '  ·  시험지 ' + s.exams + '개'
-        + (s.submits ? ('  ·  제출 ' + s.submits + '명') : '') + (s.published ? '' : '  (미발행)')) + '</option>';
-    }).join('');
-    if (_kr.date) sel.value = _kr.date;
+    /* [1/1] 묶음 제목 압축: '2026 10월 고1 학평(경기) / 2026 10월 고2 학평(경기) / 2026 10월 고3 학평(서울)' → '10월 학평(경기)·학평(서울) 고1·2·3' (제목 꼴이 다르면 원문 그대로 이어 붙임) */
+    _kr.sessions = Object.keys(by).sort().reverse().map(function(k){ var g = by[k]; g.title = krSessionTitle(g); return g; });
+    krRenderSessions();
   } catch(e){ console.error('[국어 리포트 회차]', e); document.getElementById('kr-info').textContent = '회차를 불러오지 못했습니다: ' + (e.message || e); }
+}
+function krSessionTitle(g){
+  var kinds = [], grades = [], ok = true;
+  g.titles.forEach(function(t){
+    var m = String(t).match(/^(\d{4})\s*(\d{1,2})월\s*((?:고|중|초)\s*\d)?\s*(.+)$/);
+    if (!m){ ok = false; return; }
+    var kind = m[4].trim(), gr = (m[3] || '').replace(/\s+/g, '');
+    if (kinds.indexOf(kind) < 0) kinds.push(kind);
+    if (gr && grades.indexOf(gr) < 0) grades.push(gr);
+  });
+  if (!ok || !kinds.length) return g.titles.join(' / ');
+  var mon = +String(g.session_date).slice(5, 7), lv = grades.length ? grades[0].charAt(0) : '';
+  var nums = grades.map(function(x){ return x.slice(1); }).sort();
+  var grTxt = nums.length ? (lv + nums.join('·')) : '';
+  return mon + '월 ' + kinds.join('·') + (grTxt ? ' ' + grTxt : '');
+}
+/* 드롭다운: 기본은 제출 있는 회차만(없으면 전부), [전체 회차 보기] 체크면 전부. 연도별 optgroup, 현재 고른 회차는 항상 남긴다 */
+function krRenderSessions(){
+  var sel = document.getElementById('kr-date'); if (!sel) return;
+  var all = !!(document.getElementById('kr-all') || {}).checked;
+  var list = _kr.sessions.filter(function(x){ return all || x.submits > 0 || x.session_date === _kr.date; });
+  if (!list.length) list = _kr.sessions;
+  var years = {}; list.forEach(function(x){ var y = String(x.session_date).slice(0, 4); (years[y] = years[y] || []).push(x); });
+  sel.innerHTML = '<option value="">회차를 선택하세요' + (all || list.length === _kr.sessions.length ? '' : ' (제출 있는 회차 ' + list.length + '개)') + '</option>'
+    + Object.keys(years).sort().reverse().map(function(y){
+      return '<optgroup label="' + y + '년">' + years[y].map(function(x){
+        var md = String(x.session_date).slice(5).replace('-', '/');
+        return '<option value="' + krEsc(x.session_date) + '">' + krEsc(md + ' · ' + x.title + ' · 시험지 ' + x.exams + '장' + (x.submits ? (' · 제출 ' + x.submits + '명') : ' · 제출 없음') + (x.published ? '' : ' · 미발행')) + '</option>';
+      }).join('') + '</optgroup>';
+    }).join('');
+  var hint = document.getElementById('kr-all'); if (hint && hint.parentNode) hint.parentNode.title = '전체 ' + _kr.sessions.length + '개 회차 중 ' + list.length + '개 표시';
+  if (_kr.date) sel.value = _kr.date;
 }
 /* [1/1] 리포트에 적는 회차 이름: 카탈로그 회차(round_no 없음)는 날짜 묶음 제목이 시험지 3~4개를 ' / '로 이어 길어져 정보 칸·띠 문장이 잘렸다
    → 학생이 본 시험지 제목에서 과목·선택과목 꼬리만 떼어 쓴다(예: '2026 9월 고1 학평(인천)'). round_no 회차는 기존 'N월 M회차' 그대로 */
